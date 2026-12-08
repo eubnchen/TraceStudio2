@@ -286,7 +286,7 @@ function analyzeSegments(segs) {
     minX = minY = maxX = maxY = 0;
   }
 
-  // 复合路径净面积：若有正负绕向则直接代数和；否则按最大环减去内孔估算
+  // 复合路径净面积：正负绕向直接代数和；同绕向时优先避免多岛路径被误扣成极小面积
   let netArea = 0;
   if (ringAreas.length === 1) {
     netArea = Math.abs(ringAreas[0]);
@@ -297,7 +297,9 @@ function analyzeSegments(segs) {
       netArea = Math.abs(ringAreas.reduce((s, a) => s + a, 0));
     } else {
       const absSorted = ringAreas.map((a) => Math.abs(a)).sort((a, b) => b - a);
-      netArea = Math.max(0.1, absSorted[0] - absSorted.slice(1).reduce((s, a) => s + a, 0) * 0.8);
+      const restSum = absSorted.slice(1).reduce((s, a) => s + a, 0);
+      // 若其余子环总面积小于最大环，按内孔估算；否则视为并列多岛直接求和
+      netArea = restSum < absSorted[0] ? Math.max(absSorted[0] * 0.15, absSorted[0] - restSum) : (absSorted[0] + restSum);
     }
   }
 
@@ -420,11 +422,14 @@ export function parseTracedSvg(svgText, fallbackW = 512, fallbackH = 512, { carr
       const curX = offX + dx;
       const curY = offY + dy;
       const fillAttr = child.getAttribute('fill');
-      const fill = fillAttr ? (normalizeHex(fillAttr) || inheritedFill) : inheritedFill;
+      const fillTrim = fillAttr ? fillAttr.trim().toLowerCase() : '';
+      const isNoFill = fillTrim === 'none' || fillTrim === 'transparent';
+      const fill = isNoFill ? 'none' : (fillAttr ? (normalizeHex(fillAttr) || inheritedFill) : inheritedFill);
 
       if (tag === 'g') {
         walk(child, fill, curX, curY);
       } else if (tag === 'path') {
+        if (fill === 'none') continue;
         const rawD = child.getAttribute('d') || '';
         if (!rawD.trim()) continue;
         const opacity = child.getAttribute('opacity') ?? child.getAttribute('fill-opacity');
@@ -524,9 +529,11 @@ export function parseTracedSvg(svgText, fallbackW = 512, fallbackH = 512, { carr
       }
     }
     if (!bgCol) {
-      const darkCands = colors.filter((c) => isDarkNeutral(c.origColor) && c.coversFrame && c.share >= 28);
+      const darkCands = colors.filter(
+        (c) => isDarkNeutral(c.origColor) && (c.coversFrame || (c.edgeTouchCount > 0 && c.share >= 18))
+      );
       if (darkCands.length > 0) {
-        darkCands.sort((a, b) => b.area - a.area);
+        darkCands.sort((a, b) => (b.coversFrame ? 1 : 0) - (a.coversFrame ? 1 : 0) || b.area - a.area);
         bgCol = darkCands[0];
       }
     }
@@ -648,30 +655,6 @@ export function extractNodeOverlay(paths, hiddenColors, deletedIds, soloColor, m
   return { corners, smooths, handles, truncated };
 }
 
-function bboxesOverlap(a, b) {
-  return a.minX < b.maxX - 0.01 && a.maxX > b.minX + 0.01 && a.minY < b.maxY - 0.01 && a.maxY > b.minY + 0.01;
-}
-
-// 参照 0.3.5 ColorExport.cs：若跨路径按颜色合组不会调换任何相交路径的叠放次序，则安全合并为单一 <g id="color-RRGGBB">
-function canMergeColorGroupsSafely(paths, resolveFill) {
-  if (paths.length === 0 || paths.length > 600) return false;
-  const rankMap = new Map();
-  let nextRank = 0;
-  const ranks = new Int32Array(paths.length);
-  for (let i = 0; i < paths.length; i++) {
-    const f = resolveFill(paths[i]);
-    if (!rankMap.has(f)) rankMap.set(f, nextRank++);
-    ranks[i] = rankMap.get(f);
-  }
-  for (let i = 0; i < paths.length; i++) {
-    for (let j = i + 1; j < paths.length; j++) {
-      if (ranks[i] <= ranks[j]) continue;
-      if (bboxesOverlap(paths[i].bbox, paths[j].bbox)) return false;
-    }
-  }
-  return true;
-}
-
 // 将活动路径按最终填充色归入唯一色组（保证每色严格 1 个组合，导入 CDR 无需逐个点选）
 function groupPathsByColor(activePaths, resolveFill, hierarchical = 'cutout') {
   const map = new Map();
@@ -725,7 +708,8 @@ export function buildExportSvg(docModel, state, exportOpts) {
   const activePaths = docModel.paths.filter(
     (p) => !deletedIds.has(p.id) && !hiddenColors.has(p.origColor)
   );
-  const needWhiteBackdrop = Boolean(includeWhiteBg || (config.clustering === 'bw' && config.autoRemoveBg === false));
+  const isBwLike = config.clustering === 'bw' || Boolean(config.gradientOutline);
+  const needWhiteBackdrop = Boolean(includeWhiteBg || (isBwLike && config.autoRemoveBg === false));
 
   const wAttr = unit === 'px'
     ? `${formatNum(widthVal, 0)}`
@@ -741,38 +725,37 @@ export function buildExportSvg(docModel, state, exportOpts) {
 
   const lines = [
     `<?xml version="1.0" encoding="UTF-8"?>`,
-    `<!-- Generator: TraceStudio 1.0 (powered by VTracer 1.0${modeNote}) -->`,
+    `<!-- Generator: TraceStudio 1.1 (powered by VTracer 1.0${modeNote}) -->`,
     `<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="${wAttr}" height="${hAttr}"${vbAttr}>`,
   ];
 
-  if (needWhiteBackdrop) {
-    lines.push(`  <g id="color-FFFFFF">`);
-    lines.push(`    <path fill="#ffffff" stroke="none" d="M 0 0 L ${formatNum(vbW, precision)} 0 L ${formatNum(vbW, precision)} ${formatNum(vbH, precision)} L 0 ${formatNum(vbH, precision)} Z"/>`);
-    lines.push(`  </g>`);
-  }
-
+  const backdropD = `M 0 0 L ${formatNum(vbW, precision)} 0 L ${formatNum(vbW, precision)} ${formatNum(vbH, precision)} L 0 ${formatNum(vbH, precision)} Z`;
   const resolveFill = (p) => (colorOverrides.get(p.origColor) || p.origColor).toLowerCase();
-  const groupIdFor = (hex, seq) => {
-    const tag = `color-${hex.replace('#', '').toUpperCase()}`;
-    return seq > 1 ? `${tag}-${seq}` : tag;
-  };
+  const groupIdFor = (hex) => `color-${hex.replace('#', '').toUpperCase()}`;
 
   if (isGrouped) {
     // 严格保证：同一种颜色只生成 1 个命名组合 <g id="color-RRGGBB">，导入 CDR 解散最外层一次即保持同色组合状态
     const buckets = groupPathsByColor(activePaths, resolveFill, hierarchical);
-    const useCompound = Boolean(compoundByColor);
+    if (needWhiteBackdrop) {
+      const bgPseudo = { fillRule: '', _rawBackdropD: backdropD };
+      const existingWhite = buckets.find((b) => b.fill === '#ffffff');
+      if (existingWhite) existingWhite.list.unshift(bgPseudo);
+      else buckets.unshift({ fill: '#ffffff', list: [bgPseudo] });
+    }
+    // 叠层模式路径可能重叠，禁止复合合并以免镂空；仅无缝/黑白模式安全启用复合路径
+    const useCompound = Boolean(compoundByColor) && (hierarchical === 'cutout' || isBwLike);
     for (const { fill, list } of buckets) {
-      const gid = groupIdFor(fill, 1);
+      const gid = groupIdFor(fill);
       if (useCompound && list.length > 1) {
         const subRuleMap = new Map();
         for (const p of list) {
-          const rKey = p.fillRule || '';
+          const rKey = (p.fillRule || 'nonzero').toLowerCase();
           if (!subRuleMap.has(rKey)) subRuleMap.set(rKey, []);
-          subRuleMap.get(rKey).push(serializeAbsolutePath(p.segs, precision));
+          subRuleMap.get(rKey).push(p._rawBackdropD || serializeAbsolutePath(p.segs, precision));
         }
         if (subRuleMap.size === 1) {
           const [[rKey, dParts]] = Array.from(subRuleMap.entries());
-          const fr = rKey ? ` fill-rule="${rKey}"` : '';
+          const fr = rKey === 'evenodd' ? ' fill-rule="evenodd"' : '';
           lines.push(`  <g id="${gid}">`);
           lines.push(`    <path id="${gid}-path" fill="${fill}"${fr} stroke="none" d="${dParts.join(' ')}"/>`);
           lines.push(`  </g>`);
@@ -782,11 +765,15 @@ export function buildExportSvg(docModel, state, exportOpts) {
       lines.push(`  <g id="${gid}">`);
       for (const p of list) {
         const fr = p.fillRule ? ` fill-rule="${p.fillRule}"` : '';
-        lines.push(`    <path fill="${fill}"${fr} stroke="none" d="${serializeAbsolutePath(p.segs, precision)}"/>`);
+        const d = p._rawBackdropD || serializeAbsolutePath(p.segs, precision);
+        lines.push(`    <path fill="${fill}"${fr} stroke="none" d="${d}"/>`);
       }
       lines.push(`  </g>`);
     }
   } else if (isCdr) {
+    if (needWhiteBackdrop) {
+      lines.push(`  <path fill="#ffffff" stroke="none" d="${backdropD}"/>`);
+    }
     for (const p of activePaths) {
       const fill = resolveFill(p);
       const fr = p.fillRule ? ` fill-rule="${p.fillRule}"` : '';
@@ -795,8 +782,14 @@ export function buildExportSvg(docModel, state, exportOpts) {
     }
   } else if (groupByColor) {
     const buckets = groupPathsByColor(activePaths, resolveFill, hierarchical);
+    if (needWhiteBackdrop) {
+      const bgPseudo = { fillRule: '', rawD: backdropD };
+      const existingWhite = buckets.find((b) => b.fill === '#ffffff');
+      if (existingWhite) existingWhite.list.unshift(bgPseudo);
+      else buckets.unshift({ fill: '#ffffff', list: [bgPseudo] });
+    }
     for (const { fill, list } of buckets) {
-      lines.push(`  <g id="${groupIdFor(fill, 1)}" fill="${fill}">`);
+      lines.push(`  <g id="${groupIdFor(fill)}" fill="${fill}">`);
       for (const p of list) {
         const fr = p.fillRule ? ` fill-rule="${p.fillRule}"` : '';
         lines.push(`    <path${fr} d="${p.rawD}"/>`);
@@ -804,6 +797,9 @@ export function buildExportSvg(docModel, state, exportOpts) {
       lines.push(`  </g>`);
     }
   } else {
+    if (needWhiteBackdrop) {
+      lines.push(`  <path fill="#ffffff" d="${backdropD}"/>`);
+    }
     for (const p of activePaths) {
       const fill = resolveFill(p);
       const fr = p.fillRule ? ` fill-rule="${p.fillRule}"` : '';
@@ -834,10 +830,11 @@ export function buildVectorPdfPayload(docModel, state, exportOpts) {
   const active = docModel.paths.filter((p) => !deletedIds.has(p.id) && !hiddenColors.has(p.origColor));
   const resolveFill = (p) => (colorOverrides.get(p.origColor) || p.origColor).toLowerCase();
   const buckets = groupPathsByColor(active, resolveFill, hierarchical);
-  const canCompound = hierarchical === 'cutout' || config.clustering === 'bw' || Boolean(exportOpts.compoundByColor);
+  const isBwLike = config.clustering === 'bw' || Boolean(config.gradientOutline);
+  const canCompound = hierarchical === 'cutout' || isBwLike;
 
   const paths = [];
-  if (includeWhiteBg || (config.clustering === 'bw' && config.autoRemoveBg === false)) {
+  if (includeWhiteBg || (isBwLike && config.autoRemoveBg === false)) {
     paths.push({
       fill: '#ffffff',
       fillRule: 'nonzero',
@@ -854,9 +851,11 @@ export function buildVectorPdfPayload(docModel, state, exportOpts) {
     if (canCompound && list.length > 1) {
       const byRule = new Map();
       for (const p of list) {
-        const r = p.fillRule || 'nonzero';
-        if (!byRule.has(r)) byRule.set(r, []);
-        byRule.get(r).push(...p.segs);
+        const r = (p.fillRule || 'nonzero').toLowerCase();
+        let arr = byRule.get(r);
+        if (!arr) { arr = []; byRule.set(r, arr); }
+        // 避免超大图 (>65k 节点) 使用 push(...p.segs) 触发调用栈溢出
+        for (let i = 0; i < p.segs.length; i++) arr.push(p.segs[i]);
       }
       for (const [fillRule, segs] of byRule.entries()) {
         paths.push({ fill, fillRule, segs });

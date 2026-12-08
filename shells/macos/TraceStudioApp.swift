@@ -23,7 +23,8 @@ final class TraceSchemeHandler: NSObject, WKURLSchemeHandler {
         if rel.isEmpty { rel = "index.html" }
 
         let target = webRoot.appendingPathComponent(rel).standardizedFileURL
-        guard target.path.hasPrefix(webRoot.path),
+        let rootPrefix = webRoot.path.hasSuffix("/") ? webRoot.path : (webRoot.path + "/")
+        guard target.path.hasPrefix(rootPrefix),
               let data = try? Data(contentsOf: target)
         else {
             urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
@@ -196,36 +197,15 @@ enum PasteboardImageExtractor {
         return result
     }
 
-    /// 异步提取所有可用图片（支持微信/QQ/浏览器/Finder/截图）
-    static func extractImages(
-        from pb: NSPasteboard,
-        onFetchingRemote: (() -> Void)? = nil,
-        completion: @escaping ([[String: Any]]) -> Void
-    ) {
-        // 1. 优先读取本地图片文件 URL（Finder 复制/拖拽、微信/QQ 缓存文件）
-        let fileURLs = readImageFileURLs(from: pb)
-        if !fileURLs.isEmpty {
-            DispatchQueue.global(qos: .userInitiated).async {
-                let encoded = encodeFileURLs(fileURLs)
-                if !encoded.isEmpty {
-                    DispatchQueue.main.async { completion(encoded) }
-                    return
-                }
-                // 文件不可读时回退到下面数据提取
-                extractNonFileSources(pb: pb, onFetchingRemote: onFetchingRemote, completion: completion)
-            }
-            return
-        }
-
-        extractNonFileSources(pb: pb, onFetchingRemote: onFetchingRemote, completion: completion)
+    struct NonFileSnapshot {
+        let rawCandidates: [(Data, String, String)]
+        let rtfdData: Data?
+        let htmlStr: String?
+        let directURLs: [String]
     }
 
-    private static func extractNonFileSources(
-        pb: NSPasteboard,
-        onFetchingRemote: (() -> Void)?,
-        completion: @escaping ([[String: Any]]) -> Void
-    ) {
-        // 2. 先在主线程安全拷贝 pasteboard 数据（drag pasteboard 在函数返回后可能失效）
+    /// 必须在主线程同步调用：拖拽 pasteboard 在 performDragOperation 返回后可能失效
+    static func snapshotNonFileSources(from pb: NSPasteboard) -> NonFileSnapshot {
         var rawCandidates: [(Data, String, String)] = []
         for item in pb.pasteboardItems ?? [] {
             var matched = false
@@ -258,11 +238,55 @@ enum PasteboardImageExtractor {
         if rawCandidates.isEmpty, let nsImg = NSImage(pasteboard: pb), let tiff = nsImg.tiffRepresentation {
             rawCandidates.append((tiff, "粘贴图片.tiff", "tiff"))
         }
-        let rtfdData = pb.data(forType: .rtfd)
-        let htmlStr = pb.string(forType: .html)
-        let directURLs = extractDirectURLCandidates(from: pb) ?? []
+        return NonFileSnapshot(
+            rawCandidates: rawCandidates,
+            rtfdData: pb.data(forType: .rtfd),
+            htmlStr: pb.string(forType: .html),
+            directURLs: extractDirectURLCandidates(from: pb) ?? []
+        )
+    }
 
+    /// 异步提取所有可用图片（支持微信/QQ/浏览器/Finder/截图）
+    static func extractImages(
+        from pb: NSPasteboard,
+        onFetchingRemote: (() -> Void)? = nil,
+        completion: @escaping ([[String: Any]]) -> Void
+    ) {
+        // 先在主线程同步快照文件 URL 与非文件数据，避免异步时 drag pasteboard 已过期
+        let fileURLs = readImageFileURLs(from: pb)
+        let snap = snapshotNonFileSources(from: pb)
+        extractImages(fileURLs: fileURLs, snapshot: snap, onFetchingRemote: onFetchingRemote, completion: completion)
+    }
+
+    static func extractImages(
+        fileURLs: [URL],
+        snapshot: NonFileSnapshot,
+        onFetchingRemote: (() -> Void)? = nil,
+        completion: @escaping ([[String: Any]]) -> Void
+    ) {
         DispatchQueue.global(qos: .userInitiated).async {
+            if !fileURLs.isEmpty {
+                let encoded = encodeFileURLs(fileURLs)
+                if !encoded.isEmpty {
+                    DispatchQueue.main.async { completion(encoded) }
+                    return
+                }
+            }
+            extractFromSnapshotOnWorker(snapshot: snapshot, onFetchingRemote: onFetchingRemote, completion: completion)
+        }
+    }
+
+    private static func extractFromSnapshotOnWorker(
+        snapshot: NonFileSnapshot,
+        onFetchingRemote: (() -> Void)?,
+        completion: @escaping ([[String: Any]]) -> Void
+    ) {
+        let rawCandidates = snapshot.rawCandidates
+        let rtfdData = snapshot.rtfdData
+        let htmlStr = snapshot.htmlStr
+        let directURLs = snapshot.directURLs
+
+        do {
             // 2a. 若有 HTML 中的 file:// 路径（macOS 微信/QQ 复制图片常见格式），先读原图保留最高画质
             var htmlImgSrcs: [String] = []
             if let htmlStr {
@@ -408,7 +432,7 @@ enum PasteboardImageExtractor {
         return rep.representation(using: .png, properties: [:])
     }
 
-    private static func readImageFileURLs(from pb: NSPasteboard) -> [URL] {
+    static func readImageFileURLs(from pb: NSPasteboard) -> [URL] {
         var rawURLs: [URL] = []
         if let objs = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
             rawURLs.append(contentsOf: objs)
@@ -547,26 +571,151 @@ enum PasteboardImageExtractor {
         return normalizeImagePayload(data: d, suggestedName: "网页图片_\(stamp)_\(index + 1).\(ext)", extHint: ext)
     }
 
-    private static func fetchRemoteImages(_ urls: [URL], completion: @escaping ([[String: Any]]) -> Void) {
+    /// 阻断本地回环、私网、链路本地与保留地址，防止拖入/粘贴恶意链接触发 SSRF
+    static func isPublicRemoteURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let rawHost = url.host?.lowercased(), !rawHost.isEmpty
+        else { return false }
+        let host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") {
+            return false
+        }
+        var hints = addrinfo()
+        hints.ai_family = AF_UNSPEC
+        hints.ai_socktype = SOCK_STREAM
+        var res: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, nil, &hints, &res) == 0, let first = res else {
+            return false
+        }
+        defer { freeaddrinfo(first) }
+        var cur: UnsafeMutablePointer<addrinfo>? = first
+        var sawAny = false
+        while let info = cur {
+            sawAny = true
+            if info.pointee.ai_family == AF_INET, let sa = info.pointee.ai_addr {
+                let sin = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
+                let ip = UInt32(bigEndian: sin.sin_addr.s_addr)
+                let a = (ip >> 24) & 0xFF
+                let b = (ip >> 16) & 0xFF
+                if a == 0 || a == 10 || a == 127 || (a == 169 && b == 254) ||
+                   (a == 172 && (16...31).contains(b)) || (a == 192 && b == 168) ||
+                   (a == 100 && (64...127).contains(b)) || a >= 224 {
+                    return false
+                }
+            } else if info.pointee.ai_family == AF_INET6, let sa = info.pointee.ai_addr {
+                let sin6 = sa.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee }
+                let bytes = withUnsafeBytes(of: sin6.sin6_addr) { Array($0) }
+                if bytes.count == 16 {
+                    let allZero = bytes.allSatisfy { $0 == 0 }
+                    let isLoopback = bytes[0..<15].allSatisfy { $0 == 0 } && bytes[15] == 1
+                    let isULA = (bytes[0] & 0xFE) == 0xFC
+                    let isLinkLocal = bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80
+                    let isMulticast = bytes[0] == 0xFF
+                    if allZero || isLoopback || isULA || isLinkLocal || isMulticast {
+                        return false
+                    }
+                    // IPv4-mapped IPv6 ::ffff:a.b.c.d
+                    if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
+                        let a = bytes[12], b = bytes[13]
+                        if a == 0 || a == 10 || a == 127 || (a == 169 && b == 254) ||
+                           (a == 172 && (16...31).contains(b)) || (a == 192 && b == 168) ||
+                           (a == 100 && (64...127).contains(b)) || a >= 224 {
+                            return false
+                        }
+                    }
+                }
+            }
+            cur = info.pointee.ai_next
+        }
+        return sawAny
+    }
+
+    private final class BoundedFetchDelegate: NSObject, URLSessionDataDelegate, URLSessionTaskDelegate {
+        let maxBytes: Int
+        private let lock = NSLock()
+        private var buffers: [Int: Data] = [:]
+        private var handlers: [Int: (Data?, URLResponse?)] = [:]
+        private var completions: [Int: (Data?, HTTPURLResponse?) -> Void] = [:]
+
+        init(maxBytes: Int) { self.maxBytes = maxBytes }
+
+        func register(taskId: Int, completion: @escaping (Data?, HTTPURLResponse?) -> Void) {
+            lock.lock()
+            buffers[taskId] = Data()
+            completions[taskId] = completion
+            lock.unlock()
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            if let u = request.url, PasteboardImageExtractor.isPublicRemoteURL(u) {
+                completionHandler(request)
+            } else {
+                completionHandler(nil)
+            }
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+            if response.expectedContentLength > Int64(maxBytes) {
+                completionHandler(.cancel)
+                return
+            }
+            lock.lock()
+            handlers[dataTask.taskIdentifier] = (nil, response)
+            lock.unlock()
+            completionHandler(.allow)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            lock.lock()
+            var buf = buffers[dataTask.taskIdentifier] ?? Data()
+            if buf.count + data.count > maxBytes {
+                buffers.removeValue(forKey: dataTask.taskIdentifier)
+                lock.unlock()
+                dataTask.cancel()
+                return
+            }
+            buf.append(data)
+            buffers[dataTask.taskIdentifier] = buf
+            lock.unlock()
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            lock.lock()
+            let buf = buffers.removeValue(forKey: task.taskIdentifier)
+            let resp = handlers.removeValue(forKey: task.taskIdentifier)?.1 as? HTTPURLResponse
+            let cb = completions.removeValue(forKey: task.taskIdentifier)
+            lock.unlock()
+            cb?(error == nil ? buf : nil, resp)
+        }
+    }
+
+    static func fetchRemoteImages(_ urls: [URL], completion: @escaping ([[String: Any]]) -> Void) {
+        let safeURLs = urls.filter { isPublicRemoteURL($0) }
+        guard !safeURLs.isEmpty else {
+            completion([])
+            return
+        }
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 12
         cfg.timeoutIntervalForResource = 20
-        let session = URLSession(configuration: cfg)
+        let delegate = BoundedFetchDelegate(maxBytes: maxRemoteBytes)
+        let session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
         let group = DispatchGroup()
         let lock = NSLock()
         var results: [(Int, [String: Any])] = []
 
-        for (idx, url) in urls.enumerated() {
+        for (idx, url) in safeURLs.enumerated() {
             group.enter()
             var req = URLRequest(url: url)
             req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15", forHTTPHeaderField: "User-Agent")
             if let host = url.host, let scheme = url.scheme {
                 req.setValue("\(scheme)://\(host)/", forHTTPHeaderField: "Referer")
             }
-            session.dataTask(with: req) { data, resp, _ in
+            let task = session.dataTask(with: req)
+            delegate.register(taskId: task.taskIdentifier) { data, http in
                 defer { group.leave() }
                 guard let data, !data.isEmpty, data.count <= maxRemoteBytes,
-                      let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode)
+                      let http, (200...299).contains(http.statusCode)
                 else { return }
                 let ct = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
                 let magicExt = detectExtByMagic(data)
@@ -582,7 +731,8 @@ enum PasteboardImageExtractor {
                     results.append((idx, item))
                     lock.unlock()
                 }
-            }.resume()
+            }
+            task.resume()
         }
 
         group.notify(queue: .global(qos: .userInitiated)) {
@@ -675,8 +825,11 @@ final class UniversalDropWebView: WKWebView {
         ensureDragTypesRegistered()
     }
 
+    private var lastDragUpdateTime: TimeInterval = 0
+
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         if PasteboardImageExtractor.mayContainImage(sender.draggingPasteboard, forDrag: true) {
+            lastDragUpdateTime = ProcessInfo.processInfo.systemUptime
             onDragStateChange?(true, cssPoint(from: sender))
             return .copy
         }
@@ -685,7 +838,11 @@ final class UniversalDropWebView: WKWebView {
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         if PasteboardImageExtractor.mayContainImage(sender.draggingPasteboard, forDrag: true) {
-            onDragStateChange?(true, cssPoint(from: sender))
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastDragUpdateTime >= 0.05 {
+                lastDragUpdateTime = now
+                onDragStateChange?(true, cssPoint(from: sender))
+            }
             return .copy
         }
         return super.draggingUpdated(sender)
@@ -714,6 +871,10 @@ final class UniversalDropWebView: WKWebView {
         let typeSummary = PasteboardImageExtractor.describeTypes(pb)
         onDragStateChange?(false, nil)
 
+        // 先在主线程同步快照回退数据，确保异步 promise 失败时 drag pasteboard 不会失效
+        let fallbackFiles = PasteboardImageExtractor.readImageFileURLs(from: pb)
+        let fallbackSnap = PasteboardImageExtractor.snapshotNonFileSources(from: pb)
+
         // 1. 现代 NSFilePromiseReceiver（照片 App、Safari、Mail、新版微信）
         if let promises = pb.readObjects(forClasses: [NSFilePromiseReceiver.self], options: nil) as? [NSFilePromiseReceiver],
            !promises.isEmpty {
@@ -740,7 +901,7 @@ final class UniversalDropWebView: WKWebView {
                 if !received.isEmpty {
                     self?.onDropImages?(received, dropPt)
                 } else {
-                    self?.tryFallbackExtract(pb: pb, dropPoint: dropPt, typeSummary: typeSummary)
+                    self?.tryFallbackExtract(files: fallbackFiles, snapshot: fallbackSnap, dropPoint: dropPt, typeSummary: typeSummary)
                 }
             }
             return true
@@ -751,12 +912,16 @@ final class UniversalDropWebView: WKWebView {
             let destDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("tracestudio_promise_\(UUID().uuidString)", isDirectory: true)
             try? FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
-            let names = sender.namesOfPromisedFilesDropped(atDestination: destDir) ?? []
-            if !names.isEmpty {
+            let rawNames = sender.namesOfPromisedFilesDropped(atDestination: destDir) ?? []
+            let safeNames = rawNames
+                .map { URL(fileURLWithPath: $0).lastPathComponent }
+                .filter { !$0.isEmpty && $0 != "." && $0 != ".." }
+            if !safeNames.isEmpty {
                 DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                    let expectedURLs = names.map { destDir.appendingPathComponent($0) }
+                    let expectedURLs = safeNames.map { destDir.appendingPathComponent($0) }
                     var ready: [[String: Any]] = []
                     var lastTotalSize: Int64 = -1
+                    var stablePolls = 0
                     for attempt in 0..<36 {
                         let actualFiles = (try? FileManager.default.contentsOfDirectory(at: destDir, includingPropertiesForKeys: [.fileSizeKey])) ?? expectedURLs
                         let candidates = actualFiles.isEmpty ? expectedURLs : actualFiles
@@ -764,7 +929,12 @@ final class UniversalDropWebView: WKWebView {
                             let sz = (try? FileManager.default.attributesOfItem(atPath: f.path)[.size] as? NSNumber)?.int64Value ?? 0
                             return acc + sz
                         }
-                        if totalSize > 0 && (totalSize == lastTotalSize || attempt >= 30) {
+                        if totalSize > 0 && totalSize == lastTotalSize {
+                            stablePolls += 1
+                        } else {
+                            stablePolls = 0
+                        }
+                        if totalSize > 0 && (stablePolls >= 2 || attempt >= 32) {
                             ready = PasteboardImageExtractor.encodeFileURLs(candidates)
                             if !ready.isEmpty { break }
                         }
@@ -776,7 +946,7 @@ final class UniversalDropWebView: WKWebView {
                         if !ready.isEmpty {
                             self?.onDropImages?(ready, dropPt)
                         } else {
-                            self?.onDropEmpty?(typeSummary)
+                            self?.tryFallbackExtract(files: fallbackFiles, snapshot: fallbackSnap, dropPoint: dropPt, typeSummary: typeSummary)
                         }
                     }
                 }
@@ -789,13 +959,14 @@ final class UniversalDropWebView: WKWebView {
         guard PasteboardImageExtractor.mayContainImage(pb, forDrag: true) else {
             return super.performDragOperation(sender)
         }
-        tryFallbackExtract(pb: pb, dropPoint: dropPt, typeSummary: typeSummary)
+        tryFallbackExtract(files: fallbackFiles, snapshot: fallbackSnap, dropPoint: dropPt, typeSummary: typeSummary)
         return true
     }
 
-    private func tryFallbackExtract(pb: NSPasteboard, dropPoint: CGPoint, typeSummary: String) {
+    private func tryFallbackExtract(files: [URL], snapshot: PasteboardImageExtractor.NonFileSnapshot, dropPoint: CGPoint, typeSummary: String) {
         PasteboardImageExtractor.extractImages(
-            from: pb,
+            fileURLs: files,
+            snapshot: snapshot,
             onFetchingRemote: { [weak self] in self?.onFetchingRemote?() },
             completion: { [weak self] items in
                 if !items.isEmpty {
@@ -815,9 +986,22 @@ final class VTracerRunner {
     private let lock = NSLock()
     private var activePreviewProcess: Process?
     private var activePreviewToken: UUID?
+    private var runningProcesses: [UUID: Process] = [:]
 
     init(binaryURL: URL) {
         self.binaryURL = binaryURL
+    }
+
+    func terminateAll() {
+        lock.lock()
+        let procs = Array(runningProcesses.values)
+        runningProcesses.removeAll()
+        activePreviewProcess = nil
+        activePreviewToken = nil
+        lock.unlock()
+        for p in procs where p.isRunning {
+            p.terminate()
+        }
     }
 
     func run(
@@ -872,47 +1056,93 @@ final class VTracerRunner {
             proc.standardError = errPipe
             proc.standardOutput = FileHandle.nullDevice
 
+            // 异步排空 stderr，防止子进程输出超过 64KB 管道缓冲区时死锁
+            let errLock = NSLock()
+            var errBuf = Data()
+            errPipe.fileHandleForReading.readabilityHandler = { fh in
+                let chunk = fh.availableData
+                guard !chunk.isEmpty else { return }
+                errLock.lock()
+                if errBuf.count < 65_536 {
+                    errBuf.append(chunk.prefix(65_536 - errBuf.count))
+                }
+                errLock.unlock()
+            }
+
             if cancelPrevious {
                 self.lock.lock()
                 if self.activePreviewToken != token {
                     self.lock.unlock()
+                    errPipe.fileHandleForReading.readabilityHandler = nil
                     completion(.failure(NSError(domain: "TraceStudio", code: -999, userInfo: [
                         NSLocalizedDescriptionKey: "cancelled"
                     ])))
                     return
                 }
                 self.activePreviewProcess = proc
+                self.runningProcesses[token] = proc
+                self.lock.unlock()
+            } else {
+                self.lock.lock()
+                self.runningProcesses[token] = proc
                 self.lock.unlock()
             }
 
+            var timedOut = false
+            let timeoutItem = DispatchWorkItem {
+                if proc.isRunning {
+                    timedOut = true
+                    proc.terminate()
+                }
+            }
             let started = DispatchTime.now().uptimeNanoseconds
             do {
                 try proc.run()
             } catch {
+                errPipe.fileHandleForReading.readabilityHandler = nil
+                self.lock.lock()
+                self.runningProcesses.removeValue(forKey: token)
+                if self.activePreviewProcess === proc { self.activePreviewProcess = nil }
+                self.lock.unlock()
                 completion(.failure(error))
                 return
             }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 120, execute: timeoutItem)
             proc.waitUntilExit()
+            timeoutItem.cancel()
+            errPipe.fileHandleForReading.readabilityHandler = nil
+            let tailErr = errPipe.fileHandleForReading.readDataToEndOfFile()
+            errLock.lock()
+            if !tailErr.isEmpty && errBuf.count < 65_536 {
+                errBuf.append(tailErr.prefix(65_536 - errBuf.count))
+            }
+            let finalErrData = errBuf
+            errLock.unlock()
             let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - started) / 1_000_000)
 
-            if cancelPrevious {
-                self.lock.lock()
-                let superseded = (self.activePreviewToken != token)
-                if self.activePreviewProcess === proc {
-                    self.activePreviewProcess = nil
-                }
-                self.lock.unlock()
-                if superseded || proc.terminationReason == .uncaughtSignal {
-                    completion(.failure(NSError(domain: "TraceStudio", code: -999, userInfo: [
-                        NSLocalizedDescriptionKey: "cancelled"
-                    ])))
-                    return
-                }
+            self.lock.lock()
+            self.runningProcesses.removeValue(forKey: token)
+            let superseded = cancelPrevious && (self.activePreviewToken != token)
+            if self.activePreviewProcess === proc {
+                self.activePreviewProcess = nil
+            }
+            self.lock.unlock()
+
+            if timedOut {
+                completion(.failure(NSError(domain: "TraceStudio", code: -1001, userInfo: [
+                    NSLocalizedDescriptionKey: "描摹超时（超过 120 秒），请先缩小图像尺寸或调高碎斑过滤"
+                ])))
+                return
+            }
+            if cancelPrevious && (superseded || proc.terminationReason == .uncaughtSignal) {
+                completion(.failure(NSError(domain: "TraceStudio", code: -999, userInfo: [
+                    NSLocalizedDescriptionKey: "cancelled"
+                ])))
+                return
             }
 
             guard proc.terminationStatus == 0 else {
-                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-                let errStr = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "vtracer 执行失败"
+                let errStr = String(data: finalErrData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "vtracer 执行失败"
                 completion(.failure(NSError(domain: "TraceStudio", code: Int(proc.terminationStatus), userInfo: [
                     NSLocalizedDescriptionKey: errStr.isEmpty ? "vtracer 退出码 \(proc.terminationStatus)" : errStr
                 ])))
@@ -931,6 +1161,12 @@ final class VTracerRunner {
     private static func buildCLIArgs(input: String, output: String, options: [String: Any]) -> [String] {
         var args = [input, output]
 
+        func finNum(_ key: String) -> Double? {
+            guard let n = options[key] as? NSNumber else { return nil }
+            let v = n.doubleValue
+            return v.isFinite ? v : nil
+        }
+
         if let s = options["clustering"] as? String, ["color-cluster", "bw", "watershed"].contains(s) {
             args += ["--clustering", s]
         }
@@ -940,46 +1176,49 @@ final class VTracerRunner {
         if let s = options["mode"] as? String, ["pixel", "polygon", "spline"].contains(s) {
             args += ["--mode", s]
         }
-        if let n = options["filterSpeckle"] as? NSNumber {
-            args += ["--filter-speckle", "\(max(0, min(128, n.intValue)))"]
+        if let v = finNum("filterSpeckle") {
+            args += ["--filter-speckle", "\(max(0, min(128, lround(v))))"]
         }
-        if let n = options["colorPrecision"] as? NSNumber {
-            args += ["--color-precision", "\(max(1, min(8, n.intValue)))"]
+        if let v = finNum("colorPrecision") {
+            args += ["--color-precision", "\(max(1, min(8, lround(v))))"]
         }
-        if let n = options["gradientStep"] as? NSNumber {
-            args += ["--gradient-step", "\(max(0, min(255, n.intValue)))"]
+        if let v = finNum("gradientStep") {
+            args += ["--gradient-step", "\(max(0, min(255, lround(v))))"]
         }
-        if let n = options["simplify"] as? NSNumber, n.doubleValue > 0.01 {
-            args += ["--simplify", String(format: "%.2f", n.doubleValue)]
+        if let v = finNum("simplify"), v > 0.01 {
+            args += ["--simplify", String(format: "%.2f", v)]
         }
-        if let n = options["pathPrecision"] as? NSNumber {
-            args += ["--path-precision", "\(max(0, min(6, n.intValue)))"]
+        if let v = finNum("pathPrecision") {
+            args += ["--path-precision", "\(max(0, min(6, lround(v))))"]
         }
-        if let n = options["optimize"] as? NSNumber {
-            args += ["--optimize", "\(max(0, min(2, n.intValue)))"]
+        if let v = finNum("optimize") {
+            args += ["--optimize", "\(max(0, min(2, lround(v))))"]
         }
-        if let n = options["watershedDetail"] as? NSNumber {
-            args += ["--watershed-detail", "\(max(4, n.intValue))"]
+        if let v = finNum("watershedDetail") {
+            args += ["--watershed-detail", "\(max(4, lround(v)))"]
         }
         if let b = options["adaptive"] as? Bool, b {
             args.append("--adaptive")
-            if let w = options["adaptiveWindow"] as? NSNumber {
-                args += ["--adaptive-window", "\(max(0, w.intValue))"]
+            if let v = finNum("adaptiveWindow") {
+                args += ["--adaptive-window", "\(max(0, lround(v)))"]
             }
-            if let t = options["adaptiveT"] as? NSNumber {
-                args += ["--adaptive-t", String(format: "%.1f", t.doubleValue)]
+            if let v = finNum("adaptiveT") {
+                args += ["--adaptive-t", String(format: "%.1f", v)]
             }
-        } else if let t = options["threshold"] as? NSNumber {
-            args += ["--threshold", "\(max(0, min(255, t.intValue)))"]
+        } else if let v = finNum("threshold") {
+            args += ["--threshold", "\(max(0, min(255, lround(v))))"]
         }
 
+        var usedPalette = false
         if let pal = options["palette"] as? [String], !pal.isEmpty {
             let safe = pal.filter { $0.range(of: "^#[0-9a-fA-F]{6}$", options: .regularExpression) != nil }
             if !safe.isEmpty {
                 args += ["--palette", safe.joined(separator: ",")]
+                usedPalette = true
             }
-        } else if let mc = options["maxColors"] as? NSNumber, mc.intValue >= 2 {
-            args += ["--max-colors", "\(min(64, mc.intValue))"]
+        }
+        if !usedPalette, let mc = finNum("maxColors"), mc >= 2 {
+            args += ["--max-colors", "\(min(64, max(2, lround(mc))))"]
         }
 
         return args
@@ -1007,7 +1246,8 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(TraceSchemeHandler(webRoot: webRoot), forURLScheme: "app")
         config.userContentController.add(self, name: "traceStudio")
-        config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        let enableDevTools = CommandLine.arguments.contains("--devtools")
+        config.preferences.setValue(enableDevTools, forKey: "developerExtrasEnabled")
 
         let contentRect = NSRect(x: 0, y: 0, width: 1380, height: 860)
         window = NSWindow(
@@ -1075,6 +1315,10 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         return true
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        runner?.terminateAll()
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         if isWebReady {
             sendOpenedFiles(urls)
@@ -1112,14 +1356,15 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
 
     // MARK: - WKNavigationDelegate
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        isWebReady = true
         self.webView.ensureDragTypesRegistered()
         positionTrafficLights()
-        if !pendingOpenURLs.isEmpty {
-            let urls = pendingOpenURLs
-            pendingOpenURLs.removeAll()
-            sendOpenedFiles(urls)
-        }
+    }
+
+    private func flushPendingOpenURLs() {
+        guard isWebReady, !pendingOpenURLs.isEmpty else { return }
+        let urls = pendingOpenURLs
+        pendingOpenURLs.removeAll()
+        sendOpenedFiles(urls)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -1183,11 +1428,28 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         viewMenu.addItem(withTitle: "描摹工作台", action: #selector(menuSwitchTrace), keyEquivalent: "1")
         viewMenu.addItem(withTitle: "自由拼图工作台", action: #selector(menuSwitchCollage), keyEquivalent: "2")
         viewMenu.addItem(.separator())
+        let vSplit = viewMenu.addItem(withTitle: "1 卷帘对比", action: #selector(menuSetView(_:)), keyEquivalent: "")
+        vSplit.representedObject = "split"
+        let vSide = viewMenu.addItem(withTitle: "2 并排对照（默认）", action: #selector(menuSetView(_:)), keyEquivalent: "")
+        vSide.representedObject = "side"
+        let vVec = viewMenu.addItem(withTitle: "3 纯矢量", action: #selector(menuSetView(_:)), keyEquivalent: "")
+        vVec.representedObject = "vector"
+        let vOrig = viewMenu.addItem(withTitle: "4 原图", action: #selector(menuSetView(_:)), keyEquivalent: "")
+        vOrig.representedObject = "original"
+        let vWire = viewMenu.addItem(withTitle: "5 线框", action: #selector(menuSetView(_:)), keyEquivalent: "")
+        vWire.representedObject = "wireframe"
+        let vNodes = viewMenu.addItem(withTitle: "6 节点", action: #selector(menuSetView(_:)), keyEquivalent: "")
+        vNodes.representedObject = "nodes"
+        viewMenu.addItem(.separator())
+        viewMenu.addItem(withTitle: "重新描摹 (F5)", action: #selector(menuRunTrace), keyEquivalent: "")
+        viewMenu.addItem(withTitle: "开关移除背景 (W)", action: #selector(menuToggleBg), keyEquivalent: "")
+        viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: "适应画布", action: #selector(menuZoomFit), keyEquivalent: "0")
         viewMenu.addItem(withTitle: "放大", action: #selector(menuZoomIn), keyEquivalent: "=")
         viewMenu.addItem(withTitle: "缩小", action: #selector(menuZoomOut), keyEquivalent: "-")
         viewMenu.addItem(.separator())
-        viewMenu.addItem(withTitle: "进入全屏", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        let fsItem = viewMenu.addItem(withTitle: "进入全屏", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        fsItem.keyEquivalentModifierMask = [.command, .control]
         viewItem.submenu = viewMenu
 
         let winItem = NSMenuItem()
@@ -1203,8 +1465,33 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
     @objc private func menuOpen() { emitEvent("open") }
     @objc private func menuCopySvg() { emitEvent("copySvg") }
     @objc private func menuExport() { emitEvent("export") }
-    @objc private func menuUndo() { emitEvent("undo") }
-    @objc private func menuRedo() { emitEvent("redo") }
+    @objc private func menuUndo() {
+        webView?.evaluateJavaScript("Boolean(document.activeElement && document.activeElement.closest('input, textarea'))") { [weak self] val, _ in
+            guard let self else { return }
+            if (val as? Bool) == true {
+                NSApp.sendAction(Selector(("undo:")), to: self.webView, from: nil)
+            } else {
+                self.emitEvent("undo")
+            }
+        }
+    }
+    @objc private func menuRedo() {
+        webView?.evaluateJavaScript("Boolean(document.activeElement && document.activeElement.closest('input, textarea'))") { [weak self] val, _ in
+            guard let self else { return }
+            if (val as? Bool) == true {
+                NSApp.sendAction(Selector(("redo:")), to: self.webView, from: nil)
+            } else {
+                self.emitEvent("redo")
+            }
+        }
+    }
+    @objc private func menuSetView(_ sender: NSMenuItem) {
+        if let v = sender.representedObject as? String {
+            emitEvent("setView", detail: ["view": v])
+        }
+    }
+    @objc private func menuRunTrace() { emitEvent("runTrace") }
+    @objc private func menuToggleBg() { emitEvent("toggleBg") }
     @objc private func menuSwitchTrace() { emitEvent("switchWorkspace", detail: ["workspace": "trace"]) }
     @objc private func menuSwitchCollage() { emitEvent("switchWorkspace", detail: ["workspace": "collage"]) }
     @objc private func menuZoomFit() { emitEvent("zoomFit") }
@@ -1256,6 +1543,24 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         let data = body["data"] as? [String: Any] ?? [:]
 
         switch action {
+        case "hostReady":
+            isWebReady = true
+            flushPendingOpenURLs()
+            resolveJS(id: id, ok: true, payload: ["ok": true])
+        case "fetchRemoteImage":
+            guard let raw = data["url"] as? String, let u = URL(string: raw) else {
+                resolveJS(id: id, ok: true, payload: NSNull())
+                return
+            }
+            PasteboardImageExtractor.fetchRemoteImages([u]) { [weak self] items in
+                DispatchQueue.main.async {
+                    if let first = items.first {
+                        self?.resolveJS(id: id, ok: true, payload: first)
+                    } else {
+                        self?.resolveJS(id: id, ok: true, payload: NSNull())
+                    }
+                }
+            }
         case "startWindowDrag":
             if let evt = NSApp.currentEvent {
                 window.performDrag(with: evt)
@@ -1272,7 +1577,7 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
                 "platform": "macos",
                 "engine": "VTracer 1.0",
                 "arch": arch,
-                "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0",
+                "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.0",
             ])
         case "syncTheme":
             let theme = (data["theme"] as? String) == "dark" ? "dark" : "light"
@@ -1398,7 +1703,7 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
                     return
                 }
                 do {
-                    try Self.writeVectorPDF(to: dest, widthPt: max(1, widthPt), heightPt: max(1, heightPt), vbW: max(1, vbW), vbH: max(1, vbH), paths: paths)
+                    try Self.writeVectorPDF(to: dest, widthPt: widthPt, heightPt: heightPt, vbW: vbW, vbH: vbH, paths: paths)
                     self?.resolveJS(id: id, ok: true, payload: ["saved": true, "path": dest.path])
                 } catch {
                     self?.resolveJS(id: id, ok: false, payload: error.localizedDescription)
@@ -1436,23 +1741,38 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         }
     }
 
-    /// 使用 CoreGraphics CGPDFContext 直接输出 100% 真矢量 PDF（三次贝塞尔、复合孔洞、1:1 物理尺寸）
+    /// 使用 CoreGraphics CGPDFContext 直接输出 100% 真矢量 PDF（三次贝塞尔、复合孔洞、1:1 物理尺寸、原子写入）
     private static func writeVectorPDF(to url: URL, widthPt: CGFloat, heightPt: CGFloat, vbW: CGFloat, vbH: CGFloat, paths: [[String: Any]]) throws {
-        var mediaBox = CGRect(x: 0, y: 0, width: widthPt, height: heightPt)
+        let safeW = widthPt.isFinite ? max(1, widthPt) : 240
+        let safeH = heightPt.isFinite ? max(1, heightPt) : 240
+        let safeVbW = (vbW.isFinite && vbW > 1e-6) ? vbW : safeW
+        let safeVbH = (vbH.isFinite && vbH > 1e-6) ? vbH : safeH
+        let appVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.0"
+
+        let tmpURL = url.deletingLastPathComponent().appendingPathComponent(".tracestudio_pdf_\(UUID().uuidString).tmp")
+        defer { try? FileManager.default.removeItem(at: tmpURL) }
+
+        var mediaBox = CGRect(x: 0, y: 0, width: safeW, height: safeH)
         let info: [CFString: Any] = [
-            kCGPDFContextCreator: "TraceStudio 1.0 (powered by VTracer 1.0)",
+            kCGPDFContextCreator: "TraceStudio \(appVer) (powered by VTracer 1.0)",
             kCGPDFContextTitle: url.deletingPathExtension().lastPathComponent,
         ]
-        guard let consumer = CGDataConsumer(url: url as CFURL),
+        guard let consumer = CGDataConsumer(url: tmpURL as CFURL),
               let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, info as CFDictionary)
         else {
             throw NSError(domain: "TraceStudio", code: 10, userInfo: [NSLocalizedDescriptionKey: "无法创建 PDF 文件"])
         }
-        let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        func finiteCoord(_ dict: [String: Any], _ key: String) -> CGFloat? {
+            guard let n = dict[key] as? NSNumber else { return nil }
+            let d = n.doubleValue
+            return d.isFinite ? CGFloat(d) : nil
+        }
+
         ctx.beginPDFPage(nil)
         ctx.saveGState()
-        ctx.translateBy(x: 0, y: heightPt)
-        ctx.scaleBy(x: widthPt / vbW, y: -heightPt / vbH)
+        ctx.translateBy(x: 0, y: safeH)
+        ctx.scaleBy(x: safeW / safeVbW, y: -safeH / safeVbH)
 
         for item in paths {
             guard let fillHex = item["fill"] as? String,
@@ -1460,40 +1780,61 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
                   !segs.isEmpty
             else { continue }
             let cgPath = CGMutablePath()
+            var hasCurrent = false
+            var hasDraw = false
             for s in segs {
                 guard let t = s["t"] as? String else { continue }
                 switch t {
                 case "M":
-                    cgPath.move(to: CGPoint(x: CGFloat((s["x"] as? NSNumber)?.doubleValue ?? 0), y: CGFloat((s["y"] as? NSNumber)?.doubleValue ?? 0)))
+                    if let x = finiteCoord(s, "x"), let y = finiteCoord(s, "y") {
+                        cgPath.move(to: CGPoint(x: x, y: y))
+                        hasCurrent = true
+                    }
                 case "L":
-                    cgPath.addLine(to: CGPoint(x: CGFloat((s["x"] as? NSNumber)?.doubleValue ?? 0), y: CGFloat((s["y"] as? NSNumber)?.doubleValue ?? 0)))
+                    if hasCurrent, let x = finiteCoord(s, "x"), let y = finiteCoord(s, "y") {
+                        cgPath.addLine(to: CGPoint(x: x, y: y))
+                        hasDraw = true
+                    }
                 case "C":
-                    cgPath.addCurve(
-                        to: CGPoint(x: CGFloat((s["x"] as? NSNumber)?.doubleValue ?? 0), y: CGFloat((s["y"] as? NSNumber)?.doubleValue ?? 0)),
-                        control1: CGPoint(x: CGFloat((s["x1"] as? NSNumber)?.doubleValue ?? 0), y: CGFloat((s["y1"] as? NSNumber)?.doubleValue ?? 0)),
-                        control2: CGPoint(x: CGFloat((s["x2"] as? NSNumber)?.doubleValue ?? 0), y: CGFloat((s["y2"] as? NSNumber)?.doubleValue ?? 0))
-                    )
+                    if hasCurrent,
+                       let x1 = finiteCoord(s, "x1"), let y1 = finiteCoord(s, "y1"),
+                       let x2 = finiteCoord(s, "x2"), let y2 = finiteCoord(s, "y2"),
+                       let x = finiteCoord(s, "x"), let y = finiteCoord(s, "y") {
+                        cgPath.addCurve(to: CGPoint(x: x, y: y), control1: CGPoint(x: x1, y: y1), control2: CGPoint(x: x2, y: y2))
+                        hasDraw = true
+                    }
                 case "Z":
-                    cgPath.closeSubpath()
+                    if hasCurrent {
+                        cgPath.closeSubpath()
+                        hasCurrent = false
+                    }
                 default:
                     break
                 }
             }
+            guard hasDraw && !cgPath.isEmpty else { continue }
             let (r, g, b) = parseHexRGB(fillHex)
             if let col = CGColor(colorSpace: srgb, components: [r, g, b, 1.0]) {
                 ctx.setFillColor(col)
                 ctx.addPath(cgPath)
-                let evenOdd = (item["fillRule"] as? String) == "evenodd"
+                let evenOdd = ((item["fillRule"] as? String)?.lowercased() == "evenodd")
                 ctx.fillPath(using: evenOdd ? .evenOdd : .winding)
             }
         }
         ctx.restoreGState()
         ctx.endPDFPage()
         ctx.closePDF()
+
+        if FileManager.default.fileExists(atPath: url.path) {
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: tmpURL)
+        } else {
+            try FileManager.default.moveItem(at: tmpURL, to: url)
+        }
     }
 
     private static func parseHexRGB(_ hex: String) -> (CGFloat, CGFloat, CGFloat) {
-        let clean = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        let raw = hex.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        let clean = raw.count == 3 ? raw.map { "\($0)\($0)" }.joined() : raw
         guard clean.count == 6, let v = UInt32(clean, radix: 16) else { return (0, 0, 0) }
         return (CGFloat((v >> 16) & 0xFF) / 255.0, CGFloat((v >> 8) & 0xFF) / 255.0, CGFloat(v & 0xFF) / 255.0)
     }

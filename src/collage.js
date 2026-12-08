@@ -1,5 +1,5 @@
 // 自由拼图工作台（双模式：网格拼图 + 自由拼图）
-import { bridge } from './bridge.js';
+import { bridge, formatPlatformText } from './bridge.js';
 import { formatNum } from './svg-engine.js';
 import { BASIC_TWO_TEMPLATES, GRID_TEMPLATES, renderTemplateThumbSvg } from './grid-templates.js';
 
@@ -84,8 +84,6 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     guidesLayer: $('colGuidesLayer'),
     selectionLayer: $('colSelectionLayer'),
     marquee: $('colMarquee'),
-    hudKey: $('colHudKey'),
-    hudText: $('colHudText'),
     dropOverlay: $('colDropOverlay'),
     trayDock: $('colTrayDock'),
     traySummary: $('colTraySummary'),
@@ -114,7 +112,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     selOpVal: $('colSelOpVal'),
     btnFlipH: $('colBtnFlipH'),
     btnFlipV: $('colBtnFlipV'),
-    btnRot90: $('colBtnRot90'),
+    btnResetRot: $('colBtnResetRot'),
     btnFillBoard: $('colBtnFillBoard'),
     btnZTop: $('colBtnZTop'),
     btnZUp: $('colBtnZUp'),
@@ -175,8 +173,6 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     boardH: 900,
     presetKey: '4:3',
     bg: 'transparent',      // 'transparent' | '#rrggbb'
-    gap: 0,
-    padding: 0,
     radius: 0,
     shadow: false,
     snap: true,
@@ -201,7 +197,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     jpgQuality: 92,
   };
 
-  function registerAsset({ name, width, height, dataUrl, imgEl, isVector = false, svgText = '', sourceKey = '' }) {
+  function registerAsset({ name, width, height, dataUrl, thumbUrl = '', imgEl, isVector = false, svgText = '', sourceKey = '' }) {
     if (sourceKey) {
       for (const a of assetPool.values()) {
         if (a.sourceKey === sourceKey && a.dataUrl === dataUrl) return a;
@@ -213,6 +209,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       width: Math.max(1, width),
       height: Math.max(1, height),
       dataUrl,
+      thumbUrl: thumbUrl || (isVector ? dataUrl : makeCollageThumb(imgEl, 140) || dataUrl),
       imgEl,
       isVector,
       svgText,
@@ -305,27 +302,30 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     const ch = Math.max(1, cell.h * boardH);
     const aw = Math.max(1, asset.width);
     const ah = Math.max(1, asset.height);
+    const rot90 = Math.abs(Math.round(cell.rot || 0)) % 180 === 90;
+    const effW = rot90 ? ah : aw;
+    const effH = rot90 ? aw : ah;
     let baseW = cw;
     let baseH = ch;
     if (cell.fit === 'stretch') {
-      // 填满格子：完整显示整张图片，哪怕变形也要铺满整格
-      baseW = cw;
-      baseH = ch;
+      // 填满格子：完整显示整张图片，哪怕变形也要铺满整格（90° 旋转时交换目标宽高）
+      baseW = rot90 ? ch : cw;
+      baseH = rot90 ? cw : ch;
     } else if (cell.fit === 'fitW') {
-      const s = cw / aw;
+      const s = cw / effW;
       baseW = aw * s;
       baseH = ah * s;
     } else if (cell.fit === 'fitH') {
-      const s = ch / ah;
+      const s = ch / effH;
       baseW = aw * s;
       baseH = ah * s;
     } else if (cell.fit === 'cover') {
-      const s = Math.max(cw / aw, ch / ah);
+      const s = Math.max(cw / effW, ch / effH);
       baseW = aw * s;
       baseH = ah * s;
     } else {
       // 'contain'：完整显示，保持原比例
-      const s = Math.min(cw / aw, ch / ah);
+      const s = Math.min(cw / effW, ch / effH);
       baseW = aw * s;
       baseH = ah * s;
     }
@@ -425,7 +425,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       const candR = state.gridCells.filter((c) => Math.abs(c.x - pos) <= eps * 2);
       const all = [...candL, ...candR];
       if (!all.length) return null;
-      let yMin = ny, yMax = ny;
+      let yMin = ny - tolY, yMax = ny + tolY;
       let changed = true;
       const picked = new Set();
       while (changed) {
@@ -434,8 +434,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
           if (picked.has(c)) continue;
           if (c.y <= yMax + eps && c.y + c.h >= yMin - eps) {
             picked.add(c);
-            yMin = Math.min(yMin, c.y);
-            yMax = Math.max(yMax, c.y + c.h);
+            yMin = picked.size === 1 ? c.y : Math.min(yMin, c.y);
+            yMax = picked.size === 1 ? c.y + c.h : Math.max(yMax, c.y + c.h);
             changed = true;
           }
         }
@@ -451,7 +451,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       const candB = state.gridCells.filter((c) => Math.abs(c.y - pos) <= eps * 2);
       const all = [...candT, ...candB];
       if (!all.length) return null;
-      let xMin = nx, xMax = nx;
+      let xMin = nx - tolX, xMax = nx + tolX;
       let changed = true;
       const picked = new Set();
       while (changed) {
@@ -460,8 +460,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
           if (picked.has(c)) continue;
           if (c.x <= xMax + eps && c.x + c.w >= xMin - eps) {
             picked.add(c);
-            xMin = Math.min(xMin, c.x);
-            xMax = Math.max(xMax, c.x + c.w);
+            xMin = picked.size === 1 ? c.x : Math.min(xMin, c.x);
+            xMax = picked.size === 1 ? c.x + c.w : Math.max(xMax, c.x + c.w);
             changed = true;
           }
         }
@@ -612,6 +612,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     const eq = (a, b) => Math.abs(a - b) < eps;
     pushUndo();
     const rest = state.gridCells.filter((o) => o.id !== c.id);
+    const prevSizes = new Map(rest.map((o) => [o.id, { w: o.w, h: o.h }]));
 
     // 1. 单一相邻整边合并（优先左右，其次上下）
     const hSingle = rest.find((o) => eq(o.y, c.y) && eq(o.h, c.h) && (eq(o.x + o.w, c.x) || eq(c.x + c.w, o.x)));
@@ -670,9 +671,15 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         state.activeCellId = rest[Math.min(idxNum - 1, rest.length - 1)].id;
       }
     }
+    for (const o of state.gridCells) {
+      const p = prevSizes.get(o.id);
+      if (!p) continue;
+      if (p.w > 0 && Math.abs(o.w - p.w) > 1e-6 && o.panX) o.panX *= o.w / p.w;
+      if (p.h > 0 && Math.abs(o.h - p.h) > 1e-6 && o.panY) o.panY *= o.h / p.h;
+    }
     state.tplId = 'custom';
     syncAll();
-    showToast(`已删除第 ${idxNum} 格`, '按 ⌘Z 可撤销');
+    showToast(`已删除第 ${idxNum} 格`, '', { undoable: true });
   }
 
   function removeActiveCell() {
@@ -697,7 +704,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     c.flipH = false;
     c.rot = 0;
     syncAll();
-    showToast(`已清空第 ${idxNum} 格图片`, state.gridCells.length > 1 ? '再按一次 Delete 或点垃圾桶可删除此格' : '按 ⌘Z 可撤销');
+    showToast(`已清空第 ${idxNum} 格图片`, state.gridCells.length > 1 ? '再按一次 Delete 可删格' : '', { undoable: true });
   }
 
   function deleteOrClearActiveCell() {
@@ -788,8 +795,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       state.presetKey = w === h ? '1:1' : '';
     }
 
-    const availW = Math.max(64, state.boardW - state.padding * 2);
-    const availH = Math.max(64, state.boardH - state.padding * 2);
+    const availW = Math.max(64, state.boardW);
+    const availH = Math.max(64, state.boardH);
     const fitScale = Math.min(availW / asset.width, availH / asset.height, 1);
     const ratio = state.items.length === 0 ? fitScale : Math.min(fitScale * 0.65, 1);
     const w = Math.max(32, Math.round(asset.width * ratio));
@@ -823,7 +830,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     return item;
   }
 
-  async function addTraceDoc(doc, { asVector = false, recordUndo = true, autoSizeFirst = true, offsetIndex = 0 } = {}) {
+  async function addTraceDoc(doc, { asVector = false, recordUndo = true, autoSizeFirst = true, offsetIndex = 0, targetCellId = null } = {}) {
     if (!doc) return null;
     if (asVector && doc.traceModel) {
       const svgText = buildTraceDocSvg(doc);
@@ -834,12 +841,13 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         width: doc.width,
         height: doc.height,
         dataUrl,
+        thumbUrl: dataUrl,
         imgEl,
         isVector: true,
         svgText,
         sourceKey: `trace-vec-${doc.id}`,
       });
-      if (state.mode === 'grid') return placeAssetInGrid(asset, { recordUndo });
+      if (state.mode === 'grid') return placeAssetInGrid(asset, { targetCellId, recordUndo });
       return placeAsset(asset, { recordUndo, autoSizeFirst, offsetIndex });
     }
     const asset = registerAsset({
@@ -847,11 +855,12 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       width: doc.width,
       height: doc.height,
       dataUrl: doc.dataUrl,
+      thumbUrl: doc.thumbUrl || doc.dataUrl,
       imgEl: doc.imgEl,
       isVector: false,
       sourceKey: `trace-raw-${doc.id}`,
     });
-    if (state.mode === 'grid') return placeAssetInGrid(asset, { recordUndo });
+    if (state.mode === 'grid') return placeAssetInGrid(asset, { targetCellId, recordUndo });
     return placeAsset(asset, { recordUndo, autoSizeFirst, offsetIndex });
   }
 
@@ -1003,11 +1012,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
   function layoutHorizontal({ recordUndo = true } = {}) {
     if (state.items.length === 0) return;
     if (recordUndo) pushUndo();
-    const gap = state.gap;
-    const pad = state.padding;
-    // 统一等高（以最大高度为准，或保持首张高度）
     const targetH = Math.max(64, Math.round(state.items[0].h));
-    let x = pad;
+    let x = 0;
     for (const it of state.items) {
       const a = assetPool.get(it.assetId);
       const aspect = a ? a.width / a.height : it.w / Math.max(1, it.h);
@@ -1015,11 +1021,11 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       it.h = targetH;
       it.w = Math.max(16, Math.round(targetH * aspect));
       it.x = x;
-      it.y = pad;
-      x += it.w + gap;
+      it.y = 0;
+      x += it.w;
     }
-    state.boardW = Math.max(64, x - gap + pad);
-    state.boardH = Math.max(64, targetH + pad * 2);
+    state.boardW = Math.max(64, x);
+    state.boardH = Math.max(64, targetH);
     state.presetKey = '';
     syncAll();
     requestAnimationFrame(() => fitCanvas());
@@ -1028,22 +1034,20 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
   function layoutVertical({ recordUndo = true } = {}) {
     if (state.items.length === 0) return;
     if (recordUndo) pushUndo();
-    const gap = state.gap;
-    const pad = state.padding;
     const targetW = Math.max(64, Math.round(state.items[0].w));
-    let y = pad;
+    let y = 0;
     for (const it of state.items) {
       const a = assetPool.get(it.assetId);
       const aspect = a ? a.height / a.width : it.h / Math.max(1, it.w);
       it.rot = 0;
       it.w = targetW;
       it.h = Math.max(16, Math.round(targetW * aspect));
-      it.x = pad;
+      it.x = 0;
       it.y = y;
-      y += it.h + gap;
+      y += it.h;
     }
-    state.boardW = Math.max(64, targetW + pad * 2);
-    state.boardH = Math.max(64, y - gap + pad);
+    state.boardW = Math.max(64, targetW);
+    state.boardH = Math.max(64, y);
     state.presetKey = '';
     syncAll();
     requestAnimationFrame(() => fitCanvas());
@@ -1053,8 +1057,6 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     const n = state.items.length;
     if (n === 0) return;
     if (recordUndo) pushUndo();
-    const gap = state.gap;
-    const pad = state.padding;
     const cols = Math.ceil(Math.sqrt(n));
     const rows = Math.ceil(n / cols);
     const ref = state.items[0];
@@ -1076,11 +1078,11 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       it.rot = 0;
       it.w = w;
       it.h = h;
-      it.x = Math.round(pad + c * (cellW + gap) + (cellW - w) / 2);
-      it.y = Math.round(pad + r * (cellH + gap) + (cellH - h) / 2);
+      it.x = Math.round(c * cellW + (cellW - w) / 2);
+      it.y = Math.round(r * cellH + (cellH - h) / 2);
     }
-    state.boardW = Math.max(64, pad * 2 + cols * cellW + (cols - 1) * gap);
-    state.boardH = Math.max(64, pad * 2 + rows * cellH + (rows - 1) * gap);
+    state.boardW = Math.max(64, cols * cellW);
+    state.boardH = Math.max(64, rows * cellH);
     state.presetKey = '';
     syncAll();
     requestAnimationFrame(() => fitCanvas());
@@ -1090,8 +1092,6 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
   function layoutMirror2x2() {
     if (state.items.length === 0) return;
     pushUndo();
-    const gap = state.gap;
-    const pad = state.padding;
     const sel = selectedItems();
     const base = sel[0] || state.items[0];
     const w = Math.max(64, Math.round(base.w));
@@ -1108,8 +1108,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       const others = state.items.filter((it) => it.id !== base.id);
       const created = mirrors.map((m, idx) => {
         if (idx === 0) {
-          base.x = pad;
-          base.y = pad;
+          base.x = 0;
+          base.y = 0;
           base.w = w;
           base.h = h;
           base.rot = 0;
@@ -1120,8 +1120,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         return {
           ...base,
           id: nextItemId++,
-          x: pad + m.c * (w + gap),
-          y: pad + m.r * (h + gap),
+          x: m.c * w,
+          y: m.r * h,
           w,
           h,
           rot: 0,
@@ -1131,8 +1131,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       });
       state.items = [...others, ...created];
       state.selectedIds = new Set(created.map((it) => it.id));
-      state.boardW = pad * 2 + w * 2 + gap;
-      state.boardH = pad * 2 + h * 2 + gap;
+      state.boardW = w * 2;
+      state.boardH = h * 2;
       state.presetKey = state.boardW === state.boardH ? '1:1' : '';
       syncAll();
       requestAnimationFrame(() => fitCanvas());
@@ -1146,16 +1146,16 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     state.items.forEach((it, idx) => {
       const c = idx % 2;
       const r = Math.floor(idx / 2);
-      it.x = pad + c * (w + gap);
-      it.y = pad + r * (h + gap);
+      it.x = c * w;
+      it.y = r * h;
       it.w = w;
       it.h = h;
       it.rot = 0;
       it.flipH = c === 1;
       it.flipV = r % 2 === 1;
     });
-    state.boardW = pad * 2 + cols * w + gap;
-    state.boardH = pad * 2 + rows * h + (rows - 1) * gap;
+    state.boardW = cols * w;
+    state.boardH = rows * h;
     state.presetKey = '';
     syncAll();
     requestAnimationFrame(() => fitCanvas());
@@ -1165,7 +1165,6 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
   function fitBoardToContent() {
     if (state.items.length === 0) return;
     pushUndo();
-    const pad = state.padding;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const it of state.items) {
       const b = itemAABB(it);
@@ -1174,14 +1173,14 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       maxX = Math.max(maxX, b.maxX);
       maxY = Math.max(maxY, b.maxY);
     }
-    const dx = pad - minX;
-    const dy = pad - minY;
+    const dx = -minX;
+    const dy = -minY;
     for (const it of state.items) {
       it.x = Math.round(it.x + dx);
       it.y = Math.round(it.y + dy);
     }
-    state.boardW = Math.max(64, Math.round(maxX - minX + pad * 2));
-    state.boardH = Math.max(64, Math.round(maxY - minY + pad * 2));
+    state.boardW = Math.max(64, Math.round(maxX - minX));
+    state.boardH = Math.max(64, Math.round(maxY - minY));
     state.presetKey = '';
     syncAll();
     requestAnimationFrame(() => fitCanvas());
@@ -1192,10 +1191,10 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     const list = selectedItems();
     if (list.length === 0) return;
     pushUndo();
-    let minX = state.padding;
-    let minY = state.padding;
-    let maxX = state.boardW - state.padding;
-    let maxY = state.boardH - state.padding;
+    let minX = 0;
+    let minY = 0;
+    let maxX = state.boardW;
+    let maxY = state.boardH;
 
     const boxes = list.map((it) => ({ it, b: itemAABB(it) }));
     if (list.length >= 2) {
@@ -1298,8 +1297,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     const list = selectedItems();
     if (list.length === 0) return;
     pushUndo();
-    const aw = Math.max(32, state.boardW - state.padding * 2);
-    const ah = Math.max(32, state.boardH - state.padding * 2);
+    const aw = Math.max(32, state.boardW);
+    const ah = Math.max(32, state.boardH);
     for (const it of list) {
       const a = assetPool.get(it.assetId);
       const ar = a ? a.width / a.height : it.w / Math.max(1, it.h);
@@ -1314,19 +1313,29 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
   }
 
   function reorderSelected(dir) {
-    const list = selectedItems();
-    if (list.length !== 1) return;
-    const idx = state.items.findIndex((it) => it.id === list[0].id);
-    if (idx === -1) return;
-    let target = idx;
-    if (dir === 'top') target = state.items.length - 1;
-    else if (dir === 'bot') target = 0;
-    else if (dir === 'up') target = Math.min(state.items.length - 1, idx + 1);
-    else if (dir === 'down') target = Math.max(0, idx - 1);
-    if (target === idx) return;
+    if (state.selectedIds.size === 0 || state.items.length < 2) return;
+    const selSet = state.selectedIds;
+    let next = state.items.slice();
+    if (dir === 'top') {
+      next = [...state.items.filter((it) => !selSet.has(it.id)), ...state.items.filter((it) => selSet.has(it.id))];
+    } else if (dir === 'bot') {
+      next = [...state.items.filter((it) => selSet.has(it.id)), ...state.items.filter((it) => !selSet.has(it.id))];
+    } else if (dir === 'up') {
+      for (let i = next.length - 2; i >= 0; i--) {
+        if (selSet.has(next[i].id) && !selSet.has(next[i + 1].id)) {
+          [next[i], next[i + 1]] = [next[i + 1], next[i]];
+        }
+      }
+    } else if (dir === 'down') {
+      for (let i = 1; i < next.length; i++) {
+        if (selSet.has(next[i].id) && !selSet.has(next[i - 1].id)) {
+          [next[i - 1], next[i]] = [next[i], next[i - 1]];
+        }
+      }
+    }
+    if (!next.some((it, i) => it.id !== state.items[i].id)) return;
     pushUndo();
-    const [moved] = state.items.splice(idx, 1);
-    state.items.splice(target, 0, moved);
+    state.items = next;
     syncAll();
   }
 
@@ -1334,24 +1343,14 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
   function computeSnap(movingRect, ignoreIds) {
     if (!state.snap) return { dx: 0, dy: 0, guides: [] };
     const thresh = Math.max(4, 9 / state.zoom);
-    const gap = state.gap;
-    const pad = state.padding;
 
     const xTargets = [0, state.boardW / 2, state.boardW];
     const yTargets = [0, state.boardH / 2, state.boardH];
-    if (pad > 0) {
-      xTargets.push(pad, state.boardW - pad);
-      yTargets.push(pad, state.boardH - pad);
-    }
 
     for (const o of state.items) {
       if (ignoreIds.has(o.id)) continue;
       xTargets.push(o.x, o.x + o.w / 2, o.x + o.w);
       yTargets.push(o.y, o.y + o.h / 2, o.y + o.h);
-      if (gap > 0) {
-        xTargets.push(o.x - gap, o.x + o.w + gap);
-        yTargets.push(o.y - gap, o.y + o.h + gap);
-      }
     }
 
     const mX = [movingRect.x, movingRect.x + movingRect.w / 2, movingRect.x + movingRect.w];
@@ -1420,6 +1419,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
 
     const isTrans = state.bg === 'transparent';
     el.board.classList.toggle('is-transparent', isTrans);
+    el.board.classList.toggle('is-dark-board', !isTrans && isDarkHex(state.bg));
     el.board.style.backgroundColor = isTrans ? '#ffffff' : state.bg;
     el.board.classList.remove('bg-white');
 
@@ -1583,7 +1583,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       rowsHtml.push(`
         <div class="col-layer-row${sel}" data-layer-id="${it.id}" draggable="true" title="点击选中 · 拖动调整前后层级">
           <span class="col-layer-grip">⋮⋮</span>
-          <img class="col-layer-thumb" src="${a?.dataUrl || ''}" alt="" />
+          <img class="col-layer-thumb" src="${a?.thumbUrl || a?.dataUrl || ''}" alt="" draggable="false" />
           <span class="col-layer-name">${escapeHtml(it.name)}</span>
           <span class="col-layer-idx">#${orderNum}</span>
           <button class="col-layer-del" data-layer-del="${it.id}" type="button" title="移除此图片">×</button>
@@ -1684,26 +1684,26 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     if (!state.trayOpen) return;
     const prevScroll = el.trayList.scrollLeft;
     if (totalCount === 0) {
-      el.trayList.innerHTML = `<span style="font-size:11px;color:var(--ink-3);padding-left:6px">暂无素材 · 拖入、⌘V 粘贴或点左侧 + 添加</span>`;
+      el.trayList.innerHTML = `<span style="font-size:11px;color:var(--ink-3);padding-left:6px">${escapeHtml(formatPlatformText('暂无素材 · 拖入、⌘V 粘贴或点左侧 + 添加'))}</span>`;
       updateTrayScrollBtns();
       return;
     }
 
-    // 极简满格预览图卡片（去掉冗余文字说明；点击直接放入，带矢量结果时右下角悬浮小 SVG 徽章）
+    // 极简满格预览图卡片（去掉冗余文字说明；点击或拖入网格放入，带矢量结果时右下角悬浮小 SVG 徽章）
     const cards = [];
     for (const d of traceDocs) {
       const hasVec = Boolean(d.traceModel);
       cards.push(`
-        <div class="tthumb" data-add-trace="${d.id}" data-kind="raw" title="${escapeHtml(d.name)} (${d.width}×${d.height}) · 点击放入原图">
-          <img src="${d.dataUrl}" alt="${escapeHtml(d.name)}" />
-          ${hasVec ? `<button class="tthumb-svg" data-add-trace="${d.id}" data-kind="vec" type="button" title="点击放入真矢量 SVG">SVG</button>` : ''}
+        <div class="tthumb" data-add-trace="${d.id}" data-kind="raw" title="${escapeHtml(d.name)} (${d.width}×${d.height}) · 点击或拖入目标格">
+          <img src="${d.thumbUrl || d.dataUrl}" alt="${escapeHtml(d.name)}" draggable="false" />
+          ${hasVec ? `<button class="tthumb-svg" data-add-trace="${d.id}" data-kind="vec" type="button" title="点击或拖入真矢量 SVG">SVG</button>` : ''}
         </div>
       `);
     }
     for (const a of state.localAssets) {
       cards.push(`
-        <div class="tthumb" data-add-local="${a.id}" title="${escapeHtml(a.name)} (${Math.round(a.width)}×${Math.round(a.height)}) · 点击放入">
-          <img src="${a.dataUrl}" alt="${escapeHtml(a.name)}" />
+        <div class="tthumb" data-add-local="${a.id}" title="${escapeHtml(a.name)} (${Math.round(a.width)}×${Math.round(a.height)}) · 点击或拖入目标格">
+          <img src="${a.thumbUrl || a.dataUrl}" alt="${escapeHtml(a.name)}" draggable="false" />
           ${a.isVector ? `<span class="tthumb-svg" style="pointer-events:none">SVG</span>` : ''}
         </div>
       `);
@@ -1766,17 +1766,18 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       el.metaDim.textContent = `${Math.round(state.boardW)} × ${Math.round(state.boardH)} px`;
       el.metaCount.textContent = `${filled} / ${total} 格`;
       el.statusInfo.textContent = `${Math.round(state.boardW)} × ${Math.round(state.boardH)} px · ${wMm} × ${hMm} mm`;
-      el.statusHint.textContent = `网格拼图 · 已选第 ${acIdx}/${total} 格（已放 ${filled} 张）· 拖入目标格或 ⌘V 粘贴`;
+      el.statusHint.textContent = formatPlatformText(`网格拼图 · 第 ${acIdx}/${total} 格（已放 ${filled} 张）· 拖入目标格或 ⌘V 粘贴`);
     } else {
       // 自由拼图：图层前后列表 + 选中项属性
       renderLayerList();
       const sel = selectedItems();
       const hasSel = sel.length > 0;
-      const singleIdx = sel.length === 1 ? state.items.findIndex((it) => it.id === sel[0].id) : -1;
-      if (el.btnZTop) el.btnZTop.disabled = singleIdx === -1 || singleIdx === state.items.length - 1;
-      if (el.btnZUp) el.btnZUp.disabled = singleIdx === -1 || singleIdx === state.items.length - 1;
-      if (el.btnZDown) el.btnZDown.disabled = singleIdx === -1 || singleIdx === 0;
-      if (el.btnZBot) el.btnZBot.disabled = singleIdx === -1 || singleIdx === 0;
+      const canUp = hasSel && state.items.some((it, i) => state.selectedIds.has(it.id) && i < state.items.length - 1 && !state.selectedIds.has(state.items[i + 1].id));
+      const canDown = hasSel && state.items.some((it, i) => state.selectedIds.has(it.id) && i > 0 && !state.selectedIds.has(state.items[i - 1].id));
+      if (el.btnZTop) el.btnZTop.disabled = !canUp;
+      if (el.btnZUp) el.btnZUp.disabled = !canUp;
+      if (el.btnZDown) el.btnZDown.disabled = !canDown;
+      if (el.btnZBot) el.btnZBot.disabled = !canDown;
       if (el.btnRotL90) el.btnRotL90.disabled = !hasSel;
       if (el.btnRotR90) el.btnRotR90.disabled = !hasSel;
       if (el.btnRemoveSel) el.btnRemoveSel.disabled = !hasSel;
@@ -1929,8 +1930,6 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       else if (t === 'pan') b.classList.add('home-rest');
     }
     el.viewport.classList.toggle('tool-pan', tool === 'pan');
-    if (el.hudKey) el.hudKey.textContent = tool === 'pan' ? 'SPC' : 'V';
-    if (el.hudText) el.hudText.textContent = tool === 'pan' ? '抓手平移' : '自由选择';
   }
 
   function setTab(tab) {
@@ -2078,7 +2077,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         const iw = formatNum(r.iw, 2);
         const ih = formatNum(r.ih, 2);
         if (a.isVector && a.svgText) {
-          const inner = extractInnerSvg(a.svgText, a.width, a.height);
+          const inner = extractInnerSvg(a.svgText, a.width, a.height, `g${idx + 1}_`);
           body.push(
             `  <g clip-path="url(#${cid})">`,
             `    <g transform="${tf.join(' ')}">`,
@@ -2098,49 +2097,66 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
           );
         }
       });
-    } else state.items.forEach((it, idx) => {
-      const a = assetPool.get(it.assetId);
-      if (!a) return;
-      const cx = it.x + it.w / 2;
-      const cy = it.y + it.h / 2;
-      const tf = [`translate(${formatNum(cx, 2)} ${formatNum(cy, 2)})`];
-      if (it.rot) tf.push(`rotate(${formatNum(it.rot, 2)})`);
-      if (it.flipH || it.flipV) tf.push(`scale(${it.flipH ? -1 : 1} ${it.flipV ? -1 : 1})`);
-
-      let clipAttr = '';
-      const rPx = itemRadiusPx(it);
-      if (rPx > 0) {
-        const cid = `clip_${idx + 1}`;
-        defs.push(`    <clipPath id="${cid}"><rect x="${formatNum(-it.w / 2, 2)}" y="${formatNum(-it.h / 2, 2)}" width="${formatNum(it.w, 2)}" height="${formatNum(it.h, 2)}" rx="${rPx}" ry="${rPx}"/></clipPath>`);
-        clipAttr = ` clip-path="url(#${cid})"`;
+    } else {
+      const useShadow = Boolean(state.shadow);
+      if (useShadow) {
+        const sm = boardShadowMetrics();
+        const stdDev = formatNum(sm.blur1 / 2, 2);
+        defs.push(`    <filter id="col_shadow" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="${sm.y1}" stdDeviation="${stdDev}" flood-color="#100e0b" flood-opacity="0.42"/></filter>`);
       }
-      const opAttr = it.opacity < 0.99 ? ` opacity="${formatNum(it.opacity, 2)}"` : '';
-      const x0 = formatNum(-it.w / 2, 2);
-      const y0 = formatNum(-it.h / 2, 2);
-      const iw = formatNum(it.w, 2);
-      const ih = formatNum(it.h, 2);
+      state.items.forEach((it, idx) => {
+        const a = assetPool.get(it.assetId);
+        if (!a) return;
+        const cx = it.x + it.w / 2;
+        const cy = it.y + it.h / 2;
+        const tf = [`translate(${formatNum(cx, 2)} ${formatNum(cy, 2)})`];
+        if (it.rot) tf.push(`rotate(${formatNum(it.rot, 2)})`);
+        if (it.flipH || it.flipV) tf.push(`scale(${it.flipH ? -1 : 1} ${it.flipV ? -1 : 1})`);
 
-      if (a.isVector && a.svgText) {
-        const inner = extractInnerSvg(a.svgText, a.width, a.height);
-        body.push(
-          `  <g transform="${tf.join(' ')}"${opAttr}${clipAttr}>`,
-          `    <svg x="${x0}" y="${y0}" width="${iw}" height="${ih}" viewBox="${inner.viewBox}" preserveAspectRatio="none">`,
-          inner.content,
-          `    </svg>`,
-          `  </g>`
-        );
-      } else {
-        body.push(
-          `  <g transform="${tf.join(' ')}"${opAttr}${clipAttr}>`,
-          `    <image x="${x0}" y="${y0}" width="${iw}" height="${ih}" preserveAspectRatio="none" href="${a.dataUrl}"/>`,
-          `  </g>`
-        );
-      }
-    });
+        let clipAttr = '';
+        const rPx = itemRadiusPx(it);
+        if (rPx > 0) {
+          const cid = `clip_${idx + 1}`;
+          defs.push(`    <clipPath id="${cid}"><rect x="${formatNum(-it.w / 2, 2)}" y="${formatNum(-it.h / 2, 2)}" width="${formatNum(it.w, 2)}" height="${formatNum(it.h, 2)}" rx="${rPx}" ry="${rPx}"/></clipPath>`);
+          clipAttr = ` clip-path="url(#${cid})"`;
+        }
+        const opAttr = it.opacity < 0.99 ? ` opacity="${formatNum(it.opacity, 2)}"` : '';
+        const x0 = formatNum(-it.w / 2, 2);
+        const y0 = formatNum(-it.h / 2, 2);
+        const iw = formatNum(it.w, 2);
+        const ih = formatNum(it.h, 2);
+        const contentLines = (a.isVector && a.svgText)
+          ? (() => {
+            const inner = extractInnerSvg(a.svgText, a.width, a.height, `svg${idx + 1}_`);
+            return [
+              `    <svg x="${x0}" y="${y0}" width="${iw}" height="${ih}" viewBox="${inner.viewBox}" preserveAspectRatio="none">`,
+              inner.content,
+              `    </svg>`,
+            ];
+          })()
+          : [`    <image x="${x0}" y="${y0}" width="${iw}" height="${ih}" preserveAspectRatio="none" href="${a.dataUrl}"/>`];
+
+        if (useShadow) {
+          body.push(
+            `  <g filter="url(#col_shadow)"${opAttr}>`,
+            `    <g transform="${tf.join(' ')}"${clipAttr}>`,
+            ...contentLines,
+            `    </g>`,
+            `  </g>`
+          );
+        } else {
+          body.push(
+            `  <g transform="${tf.join(' ')}"${opAttr}${clipAttr}>`,
+            ...contentLines,
+            `  </g>`
+          );
+        }
+      });
+    }
 
     const lines = [
       `<?xml version="1.0" encoding="UTF-8"?>`,
-      `<!-- Generator: TraceStudio 1.0 Free Collage Workbench -->`,
+      `<!-- Generator: TraceStudio 1.1 Free Collage Workbench -->`,
       `<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="${wMm}mm" height="${hMm}mm" viewBox="0 0 ${w} ${h}">`,
     ];
     if (defs.length) {
@@ -2242,10 +2258,10 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         pushUndo();
         for (const c of state.gridCells) {
           c.assetId = null; c.name = ''; c.isVector = false;
-          c.scale = 1; c.panX = 0; c.panY = 0; c.freeZoom = false; c.flipH = false; c.rot = 0;
+          c.scale = 1; c.scaleX = 1; c.scaleY = 1; c.panX = 0; c.panY = 0; c.freeZoom = false; c.flipH = false; c.rot = 0;
         }
         syncAll();
-        showToast('已清空所有网格图片', '按 ⌘Z 可撤销');
+        showToast('已清空所有网格图片', '', { undoable: true });
         return;
       }
       if (state.items.length === 0) return;
@@ -2253,7 +2269,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       state.items = [];
       state.selectedIds.clear();
       syncAll();
-      showToast('已清空拼图画布', '按 ⌘Z 可撤销');
+      showToast('已清空拼图画布', '', { undoable: true });
     });
 
     // 双模式切换：网格拼图 / 自由拼图
@@ -2381,7 +2397,9 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     });
     el.layerList?.addEventListener('dragleave', (e) => {
       const row = e.target.closest('[data-layer-id]');
-      row?.classList.remove('drag-over-top', 'drag-over-bot');
+      if (row && !row.contains(e.relatedTarget)) {
+        row.classList.remove('drag-over-top', 'drag-over-bot');
+      }
     });
     el.layerList?.addEventListener('drop', (e) => {
       if (dragLayerId === null) return;
@@ -2445,8 +2463,82 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     });
     el.hudDelCell?.addEventListener('click', deleteOrClearActiveCell);
 
-    // 底部素材托盘点击放入
+    // 底部素材托盘：支持点击放入，也支持在网格模式下直接指针拖入任意格子
+    let suppressTrayClick = false;
+    el.trayList.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || state.mode !== 'grid') return;
+      const tBtn = e.target.closest('[data-add-trace]');
+      const lBtn = !tBtn ? e.target.closest('[data-add-local]') : null;
+      const card = e.target.closest('.tthumb');
+      if (!card || (!tBtn && !lBtn)) return;
+      const imgSrc = card.querySelector('img')?.getAttribute('src') || '';
+      const sx = e.clientX;
+      const sy = e.clientY;
+      let ghost = null;
+      let dragging = false;
+
+      const onMove = (ev) => {
+        if (!dragging && Math.hypot(ev.clientX - sx, ev.clientY - sy) > 8) {
+          dragging = true;
+          suppressTrayClick = true;
+          ghost = document.createElement('div');
+          ghost.className = 'col-drag-ghost';
+          if (imgSrc) {
+            const im = document.createElement('img');
+            im.src = imgSrc;
+            im.alt = '';
+            ghost.appendChild(im);
+          }
+          document.body.appendChild(ghost);
+        }
+        if (!dragging || !ghost) return;
+        ghost.style.left = `${ev.clientX}px`;
+        ghost.style.top = `${ev.clientY}px`;
+        const hit = hitTestGridCell(ev.clientX, ev.clientY);
+        const nextId = hit ? hit.id : null;
+        if (nextId !== state.hoverDropCellId) {
+          state.hoverDropCellId = nextId;
+          renderGridBoard();
+        }
+      };
+
+      const onUp = async (ev) => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        if (ghost) { ghost.remove(); ghost = null; }
+        const hit = dragging ? hitTestGridCell(ev.clientX, ev.clientY) : null;
+        if (state.hoverDropCellId !== null) {
+          state.hoverDropCellId = null;
+          renderGridBoard();
+        }
+        if (dragging) {
+          setTimeout(() => { suppressTrayClick = false; }, 40);
+          if (hit) {
+            const idxNum = state.gridCells.indexOf(hit) + 1;
+            if (tBtn) {
+              const doc = getTraceDocs().find((d) => d.id === Number(tBtn.dataset.addTrace));
+              if (doc) {
+                const asVec = tBtn.dataset.kind === 'vec';
+                await addTraceDoc(doc, { asVector: asVec, targetCellId: hit.id });
+                showToast(`已拖入第 ${idxNum} 格`, doc.name);
+              }
+            } else if (lBtn) {
+              const a = assetPool.get(lBtn.dataset.addLocal);
+              if (a) {
+                placeAssetInGrid(a, { targetCellId: hit.id });
+                showToast(`已拖入第 ${idxNum} 格`, a.name);
+              }
+            }
+          }
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
+
     el.trayList.addEventListener('click', async (e) => {
+      if (suppressTrayClick) return;
       const tBtn = e.target.closest('[data-add-trace]');
       if (tBtn) {
         const docId = Number(tBtn.dataset.addTrace);
@@ -2517,12 +2609,20 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     });
     el.btnZoomFit.addEventListener('click', fitCanvas);
 
-    // 滚轮缩放/平移（网格模式下悬停有图格子直接缩放格内图，按住 ⌘/Ctrl 缩放画布）
+    // 滚轮缩放/平移（网格模式下悬停有图格子直接缩放格内图，按住 ⌘/Ctrl 缩放画布；每次滚轮手势合并记 1 步撤销）
+    let wheelUndoTimer = null;
+    let wheelUndoCellId = null;
     el.viewport.addEventListener('wheel', (e) => {
       e.preventDefault();
       if (state.mode === 'grid' && !e.ctrlKey && !e.metaKey) {
         const hit = hitTestGridCell(e.clientX, e.clientY);
         if (hit && hit.assetId) {
+          if (wheelUndoCellId !== hit.id) {
+            pushUndo();
+            wheelUndoCellId = hit.id;
+          }
+          clearTimeout(wheelUndoTimer);
+          wheelUndoTimer = setTimeout(() => { wheelUndoCellId = null; }, 420);
           const factor = Math.exp(-e.deltaY * 0.0026);
           const curSx = hit.scaleX ?? hit.scale ?? 1;
           const curSy = hit.scaleY ?? hit.scale ?? 1;
@@ -2707,7 +2807,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
             }
             return v;
           };
-          const initRects = new Map(state.gridCells.map((c) => [c.id, { x: c.x, y: c.y, w: c.w, h: c.h }]));
+          const initRects = new Map(state.gridCells.map((c) => [c.id, { x: c.x, y: c.y, w: c.w, h: c.h, panX: c.panX || 0, panY: c.panY || 0 }]));
           const otherXs = state.gridCells.flatMap((c) => [c.x, c.x + c.w]).filter((v) => seam.vPos === null || Math.abs(v - seam.vPos) > 0.005);
           const otherYs = state.gridCells.flatMap((c) => [c.y, c.y + c.h]).filter((v) => seam.hPos === null || Math.abs(v - seam.hPos) > 0.005);
           const sx = e.clientX, sy = e.clientY;
@@ -2716,6 +2816,12 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
           const onMove = (ev) => {
             const dnx = (ev.clientX - sx) / Math.max(1, state.zoom * state.boardW);
             const dny = (ev.clientY - sy) / Math.max(1, state.zoom * state.boardH);
+            const scalePan = (cell) => {
+              const o = initRects.get(cell.id);
+              if (!o) return;
+              if (o.panX && o.w > 0) cell.panX = o.panX * (cell.w / o.w);
+              if (o.panY && o.h > 0) cell.panY = o.panY * (cell.h / o.h);
+            };
             if (seam.single) {
               const o = initRects.get(seam.cell.id);
               if (seam.vSide === 'l') {
@@ -2732,6 +2838,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
                 const nb = Math.min(1, Math.max(o.y + MIN_CELL, snapVal(o.y + o.h + dny, otherYs, ev.altKey)));
                 seam.cell.h = nb - o.y; seam.hPos = nb;
               }
+              scalePan(seam.cell);
               seam.vSpan = [seam.cell.y, seam.cell.y + seam.cell.h];
               seam.hSpan = [seam.cell.x, seam.cell.x + seam.cell.w];
             } else {
@@ -2744,11 +2851,13 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
                 for (const c of leftCells) {
                   const o = initRects.get(c.id);
                   c.w = nv - o.x;
+                  scalePan(c);
                 }
                 for (const c of rightCells) {
                   const o = initRects.get(c.id);
                   c.x = nv;
                   c.w = (o.x + o.w) - nv;
+                  scalePan(c);
                 }
                 seam._curV = nv;
               }
@@ -2761,13 +2870,24 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
                 for (const c of topCells) {
                   const o = initRects.get(c.id);
                   c.h = nh - o.y;
+                  scalePan(c);
                 }
                 for (const c of botCells) {
                   const o = initRects.get(c.id);
                   c.y = nh;
                   c.h = (o.y + o.h) - nh;
+                  scalePan(c);
                 }
                 seam._curH = nh;
+              }
+              // 同步刷新 T 型交界参考线端点范围
+              if (seam.vInfo) {
+                const allV = [...seam.vInfo.leftCells, ...seam.vInfo.rightCells];
+                seam.vInfo.span = [Math.min(...allV.map((c) => c.y)), Math.max(...allV.map((c) => c.y + c.h))];
+              }
+              if (seam.hInfo) {
+                const allH = [...seam.hInfo.topCells, ...seam.hInfo.botCells];
+                seam.hInfo.span = [Math.min(...allH.map((c) => c.x)), Math.max(...allH.map((c) => c.x + c.w))];
               }
             }
             state.tplId = 'custom';
@@ -2990,7 +3110,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         return;
       }
 
-      // 4. 空白处点击清除选择 / 拖动框选
+      // 4. 空白处点击清除选择 / 拖动框选（按住 Shift 追加保留原选中项，按旋转后 AABB 精确判定）
+      const baseSel = e.shiftKey ? new Set(state.selectedIds) : new Set();
       if (!e.shiftKey) {
         state.selectedIds.clear();
         renderSelectionOverlay();
@@ -3021,9 +3142,10 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         const wy0 = (top - state.panY) / state.zoom;
         const wx1 = (left + width - state.panX) / state.zoom;
         const wy1 = (top + height - state.panY) / state.zoom;
-        state.selectedIds.clear();
+        state.selectedIds = new Set(baseSel);
         for (const it of state.items) {
-          if (it.x + it.w >= wx0 && it.x <= wx1 && it.y + it.h >= wy0 && it.y <= wy1) {
+          const b = itemAABB(it);
+          if (b.maxX >= wx0 && b.minX <= wx1 && b.maxY >= wy0 && b.minY <= wy1) {
             state.selectedIds.add(it.id);
           }
         }
@@ -3078,6 +3200,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     });
     el.inpBoardW.addEventListener('change', () => {
       const v = Math.max(64, Math.min(16384, parseInt(el.inpBoardW.value, 10) || state.boardW));
+      if (v === state.boardW) { el.inpBoardW.value = String(v); return; }
       pushUndo();
       state.boardW = v;
       state.presetKey = '';
@@ -3086,6 +3209,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     });
     el.inpBoardH.addEventListener('change', () => {
       const v = Math.max(64, Math.min(16384, parseInt(el.inpBoardH.value, 10) || state.boardH));
+      if (v === state.boardH) { el.inpBoardH.value = String(v); return; }
       pushUndo();
       state.boardH = v;
       state.presetKey = '';
@@ -3151,7 +3275,13 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
 
     el.btnFlipH.addEventListener('click', () => flipSelected('h'));
     el.btnFlipV.addEventListener('click', () => flipSelected('v'));
-    el.btnRot90.addEventListener('click', rotateSelected90);
+    el.btnResetRot?.addEventListener('click', () => {
+      const list = selectedItems();
+      if (list.length === 0 || list.every((it) => it.rot === 0)) return;
+      pushUndo();
+      for (const it of list) it.rot = 0;
+      syncAll();
+    });
     el.btnFillBoard.addEventListener('click', fillSelectedToBoard);
     el.btnZTop.addEventListener('click', () => reorderSelected('top'));
     el.btnZUp.addEventListener('click', () => reorderSelected('up'));
@@ -3181,6 +3311,13 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     el.btnCopyImg.addEventListener('click', handleCopy);
     el.btnSendTrace.addEventListener('click', handleSendToTrace);
     el.btnSendTraceTab.addEventListener('click', handleSendToTrace);
+
+    window.addEventListener('blur', () => {
+      if (state.spaceDown) {
+        state.spaceDown = false;
+        el.viewport.style.cursor = '';
+      }
+    });
 
     window.addEventListener('resize', () => {
       if (state.active) {
@@ -3308,6 +3445,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
           else if (e.key === 'ArrowUp') c.panY -= step;
           else if (e.key === 'ArrowDown') c.panY += step;
           renderGridBoard();
+          renderSelectionOverlay();
           return true;
         }
         if (state.selectedIds.size > 0) {
@@ -3374,12 +3512,59 @@ function parseSvgSize(svgText) {
   return { w: parseFloat(s.getAttribute('width')) || 0, h: parseFloat(s.getAttribute('height')) || 0 };
 }
 
-function extractInnerSvg(svgText, fallbackW, fallbackH) {
+function extractInnerSvg(svgText, fallbackW, fallbackH, idPrefix = '') {
   const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml');
   const s = doc.querySelector('svg');
   if (!s) return { viewBox: `0 0 ${fallbackW} ${fallbackH}`, content: '' };
   const vb = s.getAttribute('viewBox') || `0 0 ${parseFloat(s.getAttribute('width')) || fallbackW} ${parseFloat(s.getAttribute('height')) || fallbackH}`;
-  return { viewBox: vb, content: s.innerHTML };
+  let content = s.innerHTML;
+  if (idPrefix) {
+    const ids = new Set();
+    content.replace(/\bid=(?:"([^"]+)"|'([^']+)')/g, (_, a, b) => {
+      const v = a || b;
+      if (v) ids.add(v);
+      return _;
+    });
+    if (ids.size > 0) {
+      content = content
+        .replace(/\bid=(["'])([^"']+)\1/g, (m, q, id) => (ids.has(id) ? `id=${q}${idPrefix}${id}${q}` : m))
+        .replace(/url\(#([^)\s'"]+)\)/g, (m, id) => (ids.has(id) ? `url(#${idPrefix}${id})` : m))
+        .replace(/(\b(?:xlink:)?href=)(["'])#([^"']+)\2/g, (m, attr, q, id) => (ids.has(id) ? `${attr}${q}#${idPrefix}${id}${q}` : m));
+    }
+  }
+  return { viewBox: vb, content };
+}
+
+function isDarkHex(hex) {
+  if (typeof hex !== 'string' || !hex.startsWith('#')) return false;
+  const h = hex.slice(1);
+  const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
+  if (full.length !== 6) return false;
+  const n = parseInt(full, 16);
+  if (Number.isNaN(n)) return false;
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return (r * 0.299 + g * 0.587 + b * 0.114) < 110;
+}
+
+function makeCollageThumb(imgEl, maxSide = 140) {
+  const nw = imgEl?.naturalWidth || 0;
+  const nh = imgEl?.naturalHeight || 0;
+  if (!nw || !nh || Math.max(nw, nh) <= maxSide) return '';
+  const k = maxSide / Math.max(nw, nh);
+  try {
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(nw * k));
+    c.height = Math.max(1, Math.round(nh * k));
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'medium';
+    ctx.drawImage(imgEl, 0, 0, c.width, c.height);
+    return c.toDataURL('image/png');
+  } catch {
+    return '';
+  }
 }
 
 function setToggle(el, on) {

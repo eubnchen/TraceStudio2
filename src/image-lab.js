@@ -45,6 +45,23 @@ export function resampleImageToPng(origImgEl, targetW, targetH, mode = 'auto') {
   };
 }
 
+// 快速 256 级像素亮度/对比度查找表（兼容旧版 macOS WKWebView 不支持 ctx.filter 的情况）
+export function applyToneLUT(px, brightness = 0, contrast = 0) {
+  if (brightness === 0 && contrast === 0) return;
+  const bMul = Math.max(0.1, (100 + brightness) / 100);
+  const cMul = Math.max(0.1, (100 + contrast) / 100);
+  const lut = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    const v = ((i * bMul - 128) * cMul) + 128;
+    lut[i] = v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
+  }
+  for (let o = 0; o < px.length; o += 4) {
+    px[o] = lut[px[o]];
+    px[o + 1] = lut[px[o + 1]];
+    px[o + 2] = lut[px[o + 2]];
+  }
+}
+
 // ==================== GradientMask（渐变取轮廓） ====================
 const BORDER_SAMPLES_PER_SIDE = 256;
 const MIN_CONTRAST = 20;
@@ -56,22 +73,22 @@ export function buildGradientMaskPng(imgEl, width, height, { contrastBias = 0, b
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (brightness !== 0 || contrast !== 0) {
-    ctx.filter = `brightness(${100 + brightness}%) contrast(${100 + contrast}%)`;
-  }
   ctx.drawImage(imgEl, 0, 0, width, height);
-  ctx.filter = 'none';
 
   const imgData = ctx.getImageData(0, 0, width, height);
   const px = imgData.data; // RGBA
+  applyToneLUT(px, brightness, contrast);
   const bg = estimateGradientBg(px, width, height, contrastBias);
 
+  const alphaCutoff = Math.max(16, Math.min(238, 128 + contrastBias * 2.5));
   const total = width * height;
   for (let i = 0, off = 0; i < total; i++, off += 4) {
     const a = px[off + 3];
     let gVal;
     if (bg.useAlpha) {
-      gVal = 255 - a;
+      const cov = (a - (alphaCutoff - EDGE_FEATHER * 2)) / (4 * EDGE_FEATHER);
+      const clamped = cov < 0 ? 0 : cov > 1 ? 1 : cov;
+      gVal = Math.round(255 * (1 - clamped));
     } else {
       const dist = maxChannelDist(px, off, bg) * (a / 255);
       const cov = (dist - (bg.contrast - EDGE_FEATHER)) / (2 * EDGE_FEATHER);
@@ -374,7 +391,9 @@ function findCarrier(px, width, height, area) {
     }
   }
 
-  if (!area.boxed) {
+  // 若四边已有明显的深色底（如黑底徽标），优先尊重四边深底，不再被中心浅白字/高光反客为主
+  const strongDarkBorder = dark.length >= Math.max(6, samples * 0.42) && dark.length > light.length * 1.8;
+  if (!area.boxed && !strongDarkBorder) {
     const x0 = area.x + Math.floor(area.w / 5);
     const x1 = area.x + Math.floor((area.w * 4) / 5);
     const y0 = area.y + Math.floor(area.h / 5);
@@ -513,14 +532,11 @@ export function prepareBrandTracePng(imgEl, width, height, {
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (brightness !== 0 || contrast !== 0) {
-    ctx.filter = `brightness(${100 + brightness}%) contrast(${100 + contrast}%)`;
-  }
   ctx.drawImage(imgEl, 0, 0, width, height);
-  ctx.filter = 'none';
 
   const srcData = ctx.getImageData(0, 0, width, height);
   const srcPx = srcData.data;
+  applyToneLUT(srcPx, brightness, contrast);
 
   const sRect = boxToRect(sampleBox, width, height);
   const tRect = boxToRect(targetBox, width, height);
@@ -596,9 +612,11 @@ export function prepareBrandTracePng(imgEl, width, height, {
 // 中性灰抗锯齿像素（如 RGB 185,185,185）到浅粉（255,192,203）的欧氏距离反而小于到
 // 纯白（255,255,255）和纯黑（0,0,0），导致黑线旁跑出粉色噪边。
 // 本函数仅锐化「无邻近高饱和彩色」的中性灰过渡边与窄灰缝，完全保留真实彩色区域与大面积纯灰面。
-export function defringeNeutralEdges(px, width, height, { maxColors = 6, useMaxColors = false } = {}) {
+const DEFRINGE_DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+export function defringeNeutralEdges(px, width, height, { maxColors = 6, useMaxColors = false, usePalette = false } = {}) {
   const n = width * height;
-  if (n < 16) return 0;
+  if (n < 16 || (!useMaxColors && !usePalette)) return 0;
   const lumArr = new Uint8Array(n);
   const chrArr = new Uint8Array(n);
   for (let i = 0, o = 0; i < n; i++, o += 4) {
@@ -610,7 +628,7 @@ export function defringeNeutralEdges(px, width, height, { maxColors = 6, useMaxC
   }
 
   const tightPalette = Boolean(useMaxColors && maxColors <= 6);
-  const out = new Uint8ClampedArray(px);
+  let out = null; // 惰性拷贝，未改动时不分配 4K 整图缓冲
   let fixed = 0;
 
   for (let y = 0; y < height; y++) {
@@ -624,10 +642,11 @@ export function defringeNeutralEdges(px, width, height, { maxColors = 6, useMaxC
       const lum = lumArr[idx];
       if (lum <= 30 || lum >= 236) continue;
 
-      // 1) 若 5×5 内存在高饱和彩色像素，说明紧邻真实彩色块（如粉色腮红边），不改动
       let hasChroma = false;
-      const y0c = Math.max(0, y - 2), y1c = Math.min(height - 1, y + 2);
-      const x0c = Math.max(0, x - 2), x1c = Math.min(width - 1, x + 2);
+      const y0c = y > 2 ? y - 2 : 0;
+      const y1c = y + 2 < height ? y + 2 : height - 1;
+      const x0c = x > 2 ? x - 2 : 0;
+      const x1c = x + 2 < width ? x + 2 : width - 1;
       for (let yy = y0c; yy <= y1c && !hasChroma; yy++) {
         const ro = yy * width;
         for (let xx = x0c; xx <= x1c; xx++) {
@@ -636,11 +655,12 @@ export function defringeNeutralEdges(px, width, height, { maxColors = 6, useMaxC
       }
       if (hasChroma) continue;
 
-      // 2) 检查 7×7 局部中性明暗极值
       let minLum = 255, maxLum = 0;
       let dIdx = -1, lIdx = -1;
-      const y0 = Math.max(0, y - 3), y1 = Math.min(height - 1, y + 3);
-      const x0 = Math.max(0, x - 3), x1 = Math.min(width - 1, x + 3);
+      const y0 = y > 3 ? y - 3 : 0;
+      const y1 = y + 3 < height ? y + 3 : height - 1;
+      const x0 = x > 3 ? x - 3 : 0;
+      const x1 = x + 3 < width ? x + 3 : width - 1;
       for (let yy = y0; yy <= y1; yy++) {
         const ro = yy * width;
         for (let xx = x0; xx <= x1; xx++) {
@@ -655,7 +675,6 @@ export function defringeNeutralEdges(px, width, height, { maxColors = 6, useMaxC
       const isBwEdge = minLum <= 76 && maxLum >= 198 && (maxLum - minLum) >= 115;
       let isSandwiched = false;
       if (!isBwEdge && tightPalette && chr <= 20) {
-        // 窄灰缝检测（如两条粗黑线之间的 2~6px 浅灰领口/高光条）：四向射线 ≥2 方向命中黑线，且周边 7×7 无彩色
         let hasChromaWide = false;
         for (let yy = y0; yy <= y1 && !hasChromaWide; yy++) {
           const ro = yy * width;
@@ -665,8 +684,8 @@ export function defringeNeutralEdges(px, width, height, { maxColors = 6, useMaxC
         }
         if (!hasChromaWide) {
           let darkHits = 0;
-          const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-          for (const [dx, dy] of dirs) {
+          for (let d = 0; d < 4; d++) {
+            const dx = DEFRINGE_DIRS[d][0], dy = DEFRINGE_DIRS[d][1];
             for (let step = 1; step <= 7; step++) {
               const nx = x + dx * step, ny = y + dy * step;
               if (nx < 0 || ny < 0 || nx >= width || ny >= height) break;
@@ -684,6 +703,7 @@ export function defringeNeutralEdges(px, width, height, { maxColors = 6, useMaxC
       }
 
       if (!isBwEdge && !isSandwiched) continue;
+      if (!out) out = new Uint8ClampedArray(px);
 
       if (lum < 138 && dIdx >= 0) {
         const doff = dIdx * 4;
@@ -691,7 +711,8 @@ export function defringeNeutralEdges(px, width, height, { maxColors = 6, useMaxC
         out[o + 1] = px[doff + 1];
         out[o + 2] = px[doff + 2];
         fixed++;
-      } else if (lIdx >= 0 && maxLum >= 218) {
+      } else if (isBwEdge && !isSandwiched && lIdx >= 0 && maxLum >= 228) {
+        // 优先吸附到局部极亮纸底（如米白 #f2ead8，避免纯白光晕），窄灰缝（如 #d2d2d2）仍归白防跑色
         const loff = lIdx * 4;
         out[o] = px[loff];
         out[o + 1] = px[loff + 1];
@@ -706,39 +727,39 @@ export function defringeNeutralEdges(px, width, height, { maxColors = 6, useMaxC
     }
   }
 
-  if (fixed > 0) px.set(out);
+  if (out && fixed > 0) px.set(out);
   return fixed;
 }
 
-// 浅色/阴影感知平坦区取色：仅统计 3×3 均匀内部像素（跳过抗锯齿边），
-// 使用温和面积幂次（count^0.22）+ 感知色距，避免大面积主色挤掉腮红、帽檐/衣褶/鞋底浅影
+// 浅色/阴影感知平坦区取色：仅统计 3×3 均匀内部像素（检查邻域透明度，同时保留细黑描边锚点），
+// 使用温和面积幂次（count^0.22）+ 缓存 minDist（O(K·M)）避免大面积主色挤掉腮红与浅影
 export function extractShadowAwarePalette(px, width, height, targetCount = 12) {
   const k = Math.max(2, Math.min(32, Math.round(targetCount)));
   const stride = Math.max(1, Math.floor(Math.sqrt((width * height) / 160000)));
+  const rowBytes = width * 4;
   const bins = new Map();
   let totalFlat = 0;
+  let darkCount = 0, darkSr = 0, darkSg = 0, darkSb = 0;
 
   for (let y = 1; y < height - 1; y += stride) {
+    const rowOff = y * rowBytes;
     for (let x = 1; x < width - 1; x += stride) {
-      const o = (y * width + x) * 4;
+      const o = rowOff + x * 4;
       if (px[o + 3] < 210) continue;
       const r = px[o], g = px[o + 1], b = px[o + 2];
-      // 3×3 十字平坦度检查（过滤抗锯齿过渡像素与描边灰边）
-      let maxDiff = 0;
-      const nOffs = [o - 4, o + 4, o - width * 4, o + width * 4];
-      for (let i = 0; i < 4; i++) {
-        const no = nOffs[i];
-        const d = Math.max(
-          Math.abs(r - px[no]),
-          Math.abs(g - px[no + 1]),
-          Math.abs(b - px[no + 2])
-        );
-        if (d > maxDiff) maxDiff = d;
+      if ((77 * r + 150 * g + 29 * b) >> 8 <= 62) {
+        darkCount++;
+        darkSr += r; darkSg += g; darkSb += b;
       }
-      if (maxDiff > 20) continue;
+      const oL = o - 4, oR = o + 4, oU = o - rowBytes, oD = o + rowBytes;
+      if (px[oL + 3] < 210 || px[oR + 3] < 210 || px[oU + 3] < 210 || px[oD + 3] < 210) continue;
+      const d1 = Math.max(Math.abs(r - px[oL]), Math.abs(g - px[oL + 1]), Math.abs(b - px[oL + 2]));
+      const d2 = Math.max(Math.abs(r - px[oR]), Math.abs(g - px[oR + 1]), Math.abs(b - px[oR + 2]));
+      const d3 = Math.max(Math.abs(r - px[oU]), Math.abs(g - px[oU + 1]), Math.abs(b - px[oU + 2]));
+      const d4 = Math.max(Math.abs(r - px[oD]), Math.abs(g - px[oD + 1]), Math.abs(b - px[oD + 2]));
+      if (d1 > 20 || d2 > 20 || d3 > 20 || d4 > 20) continue;
 
       totalFlat++;
-      // 5-bit 量化桶（32×32×32），步长 8，足以分辨浅灰鞋影与帽檐暗橙影
       const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
       let entry = bins.get(key);
       if (!entry) {
@@ -758,12 +779,7 @@ export function extractShadowAwarePalette(px, width, height, targetCount = 12) {
   let cands = [];
   for (const e of bins.values()) {
     if (e.count < minSupport) continue;
-    cands.push({
-      count: e.count,
-      r: e.sr / e.count,
-      g: e.sg / e.count,
-      b: e.sb / e.count,
-    });
+    cands.push({ count: e.count, r: e.sr / e.count, g: e.sg / e.count, b: e.sb / e.count });
   }
   if (cands.length < 2) {
     cands = Array.from(bins.values())
@@ -772,21 +788,19 @@ export function extractShadowAwarePalette(px, width, height, targetCount = 12) {
       .map((e) => ({ count: e.count, r: e.sr / e.count, g: e.sg / e.count, b: e.sb / e.count }));
   }
 
-  // 先合并极近桶（dist < 14）提升主色代表性
   cands.sort((a, b) => b.count - a.count);
-  const merged = [];
-  const colorDist = (a, b) => {
-    // YCbCr 近似感知距离（轻微抬高色度权重以区分珊瑚粉腮红 vs 橙帽，同时保留亮度差以区分浅灰影 vs 纯白）
+  const colorDistSq = (a, b) => {
     const dr = a.r - b.r, dg = a.g - b.g, db = a.b - b.b;
     const dy = 0.299 * dr + 0.587 * dg + 0.114 * db;
     const dcb = -0.169 * dr - 0.331 * dg + 0.5 * db;
     const dcr = 0.5 * dr - 0.419 * dg - 0.081 * db;
-    return Math.sqrt(dy * dy * 1.05 + (dcb * dcb + dcr * dcr) * 1.9);
+    return dy * dy * 1.05 + (dcb * dcb + dcr * dcr) * 1.9;
   };
+  const merged = [];
   for (const c of cands) {
     let hit = null;
-    for (const m of merged) {
-      if (colorDist(c, m) < 13) { hit = m; break; }
+    for (let i = 0; i < merged.length; i++) {
+      if (colorDistSq(c, merged[i]) < 169) { hit = merged[i]; break; } // 13^2
     }
     if (hit) {
       const tot = hit.count + c.count;
@@ -798,46 +812,60 @@ export function extractShadowAwarePalette(px, width, height, targetCount = 12) {
       merged.push({ ...c });
     }
   }
+  // 细描边补救：若图中有明显 1~2px 深色线稿未进入平坦桶，主动补入深色锚点
+  if (darkCount >= Math.max(12, Math.floor(totalFlat * 0.006))) {
+    const dc = { count: darkCount, r: darkSr / darkCount, g: darkSg / darkCount, b: darkSb / darkCount };
+    if (!merged.some((m) => colorDistSq(m, dc) < 400)) merged.push(dc);
+  }
   if (merged.length <= k) {
     return merged.map((m) => rgbToHex(Math.round(m.r), Math.round(m.g), Math.round(m.b)));
   }
 
-  // 1) 先选最大面积锚点（通常是底色）
-  const chosen = [merged[0]];
-  // 2) 若存在明显深色描边/线条锚点，优先保底
-  const darkAnchor = merged.find((m) => (0.299 * m.r + 0.587 * m.g + 0.114 * m.b) <= 68 && m.count >= totalFlat * 0.004 && colorDist(m, chosen[0]) >= 28);
-  if (darkAnchor && chosen.length < k) chosen.push(darkAnchor);
+  const mLen = merged.length;
+  const pickedFlag = new Uint8Array(mLen);
+  const minDistSq = new Float32Array(mLen);
+  minDistSq.fill(Infinity);
+  const chosen = [];
 
-  // 3) 迭代选取 dist * count^0.22 最高者，兼顾小面积腮红与低对比浅影
-  while (chosen.length < k) {
-    let best = null;
-    let bestScore = -1;
-    for (const m of merged) {
-      if (chosen.includes(m)) continue;
-      let minD = Infinity;
-      for (const ch of chosen) {
-        const d = colorDist(m, ch);
-        if (d < minD) minD = d;
-      }
-      if (minD < 16) continue;
-      const score = minD * Math.pow(m.count, 0.22);
-      if (score > bestScore) { bestScore = score; best = m; }
+  const pickIdx = (idx) => {
+    pickedFlag[idx] = 1;
+    const ch = merged[idx];
+    chosen.push(ch);
+    for (let i = 0; i < mLen; i++) {
+      if (pickedFlag[i]) continue;
+      const d = colorDistSq(merged[i], ch);
+      if (d < minDistSq[i]) minDistSq[i] = d;
     }
-    if (!best) break;
-    chosen.push(best);
+  };
+
+  pickIdx(0);
+  const darkIdx = merged.findIndex(
+    (m, i) => i > 0 && (0.299 * m.r + 0.587 * m.g + 0.114 * m.b) <= 68 && m.count >= totalFlat * 0.004 && minDistSq[i] >= 784
+  );
+  if (darkIdx >= 0 && chosen.length < k) pickIdx(darkIdx);
+
+  while (chosen.length < k) {
+    let bestIdx = -1;
+    let bestScore = -1;
+    for (let i = 0; i < mLen; i++) {
+      if (pickedFlag[i] || minDistSq[i] < 256) continue; // 16^2
+      const score = Math.sqrt(minDistSq[i]) * Math.pow(merged[i].count, 0.22);
+      if (score > bestScore) { bestScore = score; bestIdx = i; }
+    }
+    if (bestIdx < 0) break;
+    pickIdx(bestIdx);
   }
 
-  const toHex = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
   const seen = new Set();
   const hexes = [];
   for (const c of chosen) {
-    const h = `#${toHex(c.r)}${toHex(c.g)}${toHex(c.b)}`;
+    const h = rgbToHex(Math.round(c.r), Math.round(c.g), Math.round(c.b));
     if (!seen.has(h)) { seen.add(h); hexes.push(h); }
   }
   return hexes.length >= 2 ? hexes : null;
 }
 
-// 彩色描摹一体化前处理（亮度/对比度 + 抗锯齿防跑色 + 可选浅色阴影感知取色）
+// 彩色描摹一体化前处理（LUT 亮度/对比度 + 先采浅色阴影调色板 + 抗锯齿防跑色）
 export function prepareColorCleanPng(imgEl, width, height, {
   brightness = 0,
   contrast = 0,
@@ -851,25 +879,28 @@ export function prepareColorCleanPng(imgEl, width, height, {
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (brightness !== 0 || contrast !== 0) {
-    ctx.filter = `brightness(${100 + brightness}%) contrast(${100 + contrast}%)`;
-  }
   ctx.drawImage(imgEl, 0, 0, width, height);
-  ctx.filter = 'none';
 
   const imgData = ctx.getImageData(0, 0, width, height);
   const px = imgData.data;
+  const hadTone = brightness !== 0 || contrast !== 0;
+  if (hadTone) applyToneLUT(px, brightness, contrast);
 
-  let fixedPx = 0;
-  if (defringe) {
-    fixedPx = defringeNeutralEdges(px, width, height, { maxColors, useMaxColors });
-    if (fixedPx > 0) ctx.putImageData(imgData, 0, 0);
-  }
-
+  // 先于去杂边采样，避免窄浅灰阴影在取色前被抹掉
   let palette = null;
   if (preserveShadows && !usePalette && useMaxColors && maxColors >= 2) {
     palette = extractShadowAwarePalette(px, width, height, maxColors);
   }
+
+  let fixedPx = 0;
+  if (defringe) {
+    fixedPx = defringeNeutralEdges(px, width, height, {
+      maxColors,
+      useMaxColors,
+      usePalette: Boolean(usePalette || palette),
+    });
+  }
+  if (hadTone || fixedPx > 0) ctx.putImageData(imgData, 0, 0);
 
   return {
     base64: canvas.toDataURL('image/png').split(',')[1],

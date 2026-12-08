@@ -46,7 +46,7 @@
           <svg class="btn-ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
           <span>加图</span>
         </button>
-        <button id="colBtnTrayToggle" class="key sm queue-btn only-collage pressed" title="展开/收起底部素材托盘 (B)" type="button">
+        <button id="colBtnTrayToggle" class="key sm queue-btn only-collage pressed" title="展开/收起底部素材托盘 (⌘B)" type="button">
           <span>素材</span>
           <b id="colTrayCountBadge">0</b>
         </button>
@@ -151,7 +151,7 @@
       <div class="sep"></div>
 
       <div id="colStripGridHint" class="col-strip-hint only-col-grid">
-        <span>拖动格子边框调大小 · 滚轮缩放格内图 · Delete 清空/删格</span>
+        <span>双击复位 · Shift+拖边独立调单格 · 滚轮缩放</span>
       </div>
 
       <div id="colStripFreeTools" class="col-strip-free only-col-free">
@@ -300,8 +300,8 @@
           <path d="M20 17l-5-5 5-5v10z"/>
         </svg>
       </button>
-      <button id="colToolRotate" class="key tool" title="顺时针旋转 90° (R)" type="button" disabled>
-        <span class="legend tl">R</span>
+      <button id="colToolRotate" class="key tool" title="顺时针旋转 90° (网格: R / 自由: ⇧R)" type="button" disabled>
+        <span class="legend tl">90°</span>
         <svg viewBox="0 0 24 24">
           <path d="M21 12a9 9 0 1 1-2.6-6.3L21 8"/>
           <path d="M21 3v5h-5"/>
@@ -346,7 +346,7 @@
             </svg>
           </div>
           <h2>拖入图片，或按 <span class="kbd">⌘V</span> 直接粘贴</h2>
-          <p>支持从微信 · QQ · 浏览器 · 访达直接复制粘贴或拖拽导入（PNG / JPG / WebP / HEIC / TIFF）</p>
+          <p>支持微信 · QQ · 浏览器 · 访达复制粘贴或拖入（PNG / JPG / WebP / HEIC / TIFF）</p>
           <div class="drop-actions">
             <button id="btnEmptyOpen" class="key green primary-cta" type="button">选择图片文件</button>
           </div>
@@ -524,8 +524,8 @@
                   <path d="M17 14v6M14 17h6"/>
                 </svg>
               </div>
-              <strong>从微信 / QQ / 浏览器 / 访达直接拖入或 <span class="kbd">⌘V</span> 粘贴</strong>
-              <span>支持自由拖动 · 磁吸对齐 · 图层先后调节 · 点击下方素材放入</span>
+              <strong>拖入或按 <span class="kbd">⌘V</span> 粘贴图片</strong>
+              <span>支持 PNG · JPG · WebP · SVG</span>
               <div class="col-empty-btns">
                 <button id="colBtnEmptyAdd" class="key green sm" type="button">选择图片添加</button>
                 <button id="colBtnImportAllTrace" class="key sm hidden" type="button">一键引入描摹队列</button>
@@ -1195,7 +1195,7 @@
               <span id="colSelMeta" class="meta">未选中</span>
             </div>
             <div id="colSelEmpty" class="card-b">
-              <div class="panel-empty" style="padding:8px 4px">点击画布或上方图层即可调整旋转、透明度与翻转；拖动图层行可调前后顺序。</div>
+              <div class="panel-empty" style="padding:8px 4px">选中图层以调整，拖动上方行可排序</div>
             </div>
             <div id="colSelBody" class="card-b hidden">
               <div class="slider-block">
@@ -1215,7 +1215,7 @@
               <div class="kgroup c4">
                 <button id="colBtnFlipH" class="key sm kbtn" type="button" title="水平翻转">水平翻</button>
                 <button id="colBtnFlipV" class="key sm kbtn" type="button" title="垂直翻转">垂直翻</button>
-                <button id="colBtnRot90" class="key sm kbtn" type="button" title="顺时针转 90°">转 90°</button>
+                <button id="colBtnResetRot" class="key sm kbtn" type="button" title="重置旋转角度为 0°">复位 0°</button>
                 <button id="colBtnFillBoard" class="key sm kbtn" type="button" title="等比铺满画布">铺满</button>
               </div>
             </div>
@@ -1251,7 +1251,7 @@
         <section class="card">
           <div class="card-h">
             <span>导出格式</span>
-            <span id="colExpDimMeta" class="meta">2000 × 2000 px</span>
+            <span id="colExpDimMeta" class="meta">1200 × 900 px</span>
           </div>
           <div class="card-b">
             <div id="colGrpExpFmt" class="kgroup c3">
@@ -1313,17 +1313,17 @@
       <span class="dot-sep only-trace">·</span>
       <span id="statusColors" class="only-trace">拖入或按 ⌘V 粘贴开始</span>
 
-      <span id="colStatusInfo" class="mono only-collage">2000 × 2000 px</span>
+      <span id="colStatusInfo" class="mono only-collage">1200 × 900 px</span>
       <span class="dot-sep only-collage">·</span>
-      <span id="colStatusHint" class="only-collage">0 个图层 · 拖入图片或点下方素材开始拼图</span>
+      <span id="colStatusHint" class="only-collage">0 / 2 格 · 拖入目标格或 ⌘V 粘贴</span>
 
       <div class="spacer"></div>
       <div class="gr grille"></div>
       <span id="statusEngine" class="mono only-trace">VTRACER 1.0</span>
-      <span id="statusCompat" class="compat only-trace">CDR 兼容 SVG</span>
+      <span id="statusCompat" class="compat only-trace">同色组合 SVG</span>
       <span id="statusZoom" class="mono only-trace">100%</span>
 
-      <span class="compat only-collage" id="colStatusFmt">自由拼图 · PNG</span>
+      <span class="compat only-collage" id="colStatusFmt">网格拼图 · PNG</span>
       <span id="colStatusZoom" class="mono only-collage">100%</span>
     </footer>
   </div>

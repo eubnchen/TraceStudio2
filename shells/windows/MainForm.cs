@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.Drawing.Imaging;
 using System.Globalization;
+using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -15,12 +18,21 @@ internal sealed class MainForm : Form
 {
     private const string VirtualHost = "app.tracestudio.local";
     private const int MaxRemoteBytes = 40 * 1024 * 1024;
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(18) };
+    private const int TraceTimeoutMs = 120_000;
+    private static readonly HttpClient Http = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        ConnectTimeout = TimeSpan.FromSeconds(10),
+    }) { Timeout = TimeSpan.FromSeconds(20) };
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+    private static readonly string AppVersion =
+        typeof(MainForm).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0]
+        ?? typeof(MainForm).Assembly.GetName().Version?.ToString(3)
+        ?? "1.1.0";
 
     private static readonly HashSet<string> SupportedExts = new(StringComparer.OrdinalIgnoreCase)
     {
-        "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "ico", "svg"
+        "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "ico", "svg", "heic", "heif", "avif"
     };
 
     private static readonly Dictionary<string, string> MimeMap = new(StringComparer.OrdinalIgnoreCase)
@@ -35,13 +47,18 @@ internal sealed class MainForm : Form
         ["tiff"] = "image/tiff",
         ["ico"] = "image/x-icon",
         ["svg"] = "image/svg+xml",
+        ["heic"] = "image/heic",
+        ["heif"] = "image/heif",
+        ["avif"] = "image/avif",
     };
 
-    private readonly string[] _initialFiles;
+    private string[] _initialFiles;
+    private bool _hostReady;
     private readonly bool _enableDevTools;
     private readonly string _appDir;
     private readonly string _webDir;
     private readonly string _vtracerExe;
+    private readonly string _stateDir;
     private readonly WebView2 _webView = new() { Dock = DockStyle.Fill };
 
     private readonly object _traceLock = new();
@@ -58,6 +75,9 @@ internal sealed class MainForm : Form
         _appDir = AppContext.BaseDirectory;
         _webDir = Path.Combine(_appDir, "web");
         _vtracerExe = Path.Combine(_appDir, "bin", "vtracer.exe");
+        _stateDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "TraceStudio");
 
         Text = "描摹工作台 TraceStudio";
         Width = 1440;
@@ -66,6 +86,7 @@ internal sealed class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.FromArgb(0xE8, 0xE5, 0xDC);
         KeyPreview = true;
+        RestoreWindowBounds();
 
         try
         {
@@ -76,7 +97,11 @@ internal sealed class MainForm : Form
 
         Controls.Add(_webView);
         Load += async (_, _) => await InitWebViewAsync();
-        FormClosing += (_, _) => CancelActiveTrace();
+        FormClosing += (_, _) =>
+        {
+            SaveWindowBounds();
+            CancelActiveTrace();
+        };
     }
 
     private async Task InitWebViewAsync()
@@ -117,27 +142,33 @@ internal sealed class MainForm : Form
             _webDir,
             CoreWebView2HostResourceAccessKind.Allow);
 
-        // 拦截外部链接跳转，改为系统默认浏览器打开
+        // 拦截所有非本地虚拟主机跳转（防止拖入 file:// 覆盖界面；http/https 交给默认浏览器）
         core.NavigationStarting += (_, e) =>
         {
-            if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var u) &&
-                !string.Equals(u.Host, VirtualHost, StringComparison.OrdinalIgnoreCase) &&
-                (u.Scheme == "http" || u.Scheme == "https"))
+            if (string.Equals(e.Uri, "about:blank", StringComparison.OrdinalIgnoreCase))
+                return;
+            if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var u))
             {
                 e.Cancel = true;
+                return;
+            }
+            if (string.Equals(u.Scheme, "https", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(u.Host, VirtualHost, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            e.Cancel = true;
+            if (u.Scheme is "http" or "https")
+            {
                 try { Process.Start(new ProcessStartInfo { FileName = e.Uri, UseShellExecute = true }); } catch { }
             }
         };
 
-        // 接管原生快捷键（如 Ctrl+V 增强剪贴板读微信/QQ 图片）
+        // 仅在启用 --devtools 时响应 F12（Ctrl+V 统一在 ProcessCmdKey 处理，避免重复触发）
         core.ProcessFailed += (_, _) => { };
         _webView.KeyDown += (_, e) =>
         {
-            if (e.Control && !e.Alt && !e.Shift && e.KeyCode == Keys.V)
-            {
-                if (TrySendClipboardImages()) e.Handled = true;
-            }
-            else if (e.KeyCode == Keys.F12 && _enableDevTools)
+            if (e.KeyCode == Keys.F12 && _enableDevTools)
             {
                 core.OpenDevToolsWindow();
             }
@@ -164,12 +195,7 @@ internal sealed class MainForm : Form
         core.NavigationCompleted += (_, e) =>
         {
             if (!e.IsSuccess) return;
-            if (_initialFiles.Length > 0)
-            {
-                var encoded = EncodeFilePaths(_initialFiles);
-                if (encoded.Count > 0)
-                    EmitEvent("openFilesFromHost", new { files = encoded });
-            }
+            if (_hostReady) FlushInitialFiles();
         };
 
         // 屏蔽 WebView2 默认把拖入本地图片直接导航打开
@@ -178,18 +204,55 @@ internal sealed class MainForm : Form
         core.Navigate($"https://{VirtualHost}/index.html");
     }
 
+    private void FlushInitialFiles()
+    {
+        if (!_hostReady || _initialFiles.Length == 0) return;
+        var pending = _initialFiles;
+        _initialFiles = Array.Empty<string>();
+        var encoded = EncodeFilePaths(pending);
+        if (encoded.Count > 0)
+            EmitEvent("openFilesFromHost", new { files = encoded });
+    }
+
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (keyData == (Keys.Control | Keys.V))
         {
-            // 若剪贴板含微信/QQ 文件列表或位图且不是纯文本输入，先由原生读取（支持 file drop / PNG / DIB）
-            if (Clipboard.ContainsFileDropList() || Clipboard.ContainsData("PNG") || Clipboard.ContainsImage())
+            // 仅在剪贴板确实包含图片/文件列表/CF_HTML 本地图片时接管，绝不抢占输入框纯文本粘贴
+            bool hasImage = false;
+            try
             {
-                if (TrySendClipboardImages()) return true;
+                hasImage = Clipboard.ContainsFileDropList()
+                    || Clipboard.ContainsData("PNG")
+                    || Clipboard.ContainsImage()
+                    || HasHtmlLocalImage();
             }
+            catch { }
+            if (hasImage && TrySendClipboardImages())
+                return true;
         }
         return base.ProcessCmdKey(ref msg, keyData);
     }
+
+    private static List<string> ExtractHtmlLocalImagePaths()
+    {
+        var paths = new List<string>();
+        if (!Clipboard.ContainsText(TextDataFormat.Html)) return paths;
+        string html = Clipboard.GetText(TextDataFormat.Html);
+        if (string.IsNullOrEmpty(html)) return paths;
+        foreach (Match m in Regex.Matches(html, @"<img\b[^>]*?\bsrc\s*=\s*(?:""([^""]+)""|'([^']+)')", RegexOptions.IgnoreCase))
+        {
+            string raw = (m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).Replace("&amp;", "&").Trim();
+            if (!raw.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) continue;
+            if (Uri.TryCreate(raw, UriKind.Absolute, out var u) && u.IsFile && File.Exists(u.LocalPath))
+            {
+                paths.Add(u.LocalPath);
+            }
+        }
+        return paths;
+    }
+
+    private static bool HasHtmlLocalImage() => ExtractHtmlLocalImagePaths().Count > 0;
 
     private bool TrySendClipboardImages()
     {
@@ -209,23 +272,34 @@ internal sealed class MainForm : Form
                 items.AddRange(EncodeFilePaths(paths));
             }
 
-            // 2. 原始 PNG 流（保留透明通道）
-            if (items.Count == 0 && Clipboard.ContainsData("PNG"))
+            // 2. CF_HTML 中的 <img src="file:///...">（Windows 微信/QQ/Edge 复制原图常见）
+            if (items.Count == 0)
             {
-                if (Clipboard.GetData("PNG") is MemoryStream ms && ms.Length > 0)
+                var htmlPaths = ExtractHtmlLocalImagePaths();
+                if (htmlPaths.Count > 0)
+                    items.AddRange(EncodeFilePaths(htmlPaths));
+            }
+
+            // 3. 原始 PNG 流（保留透明通道，使用 .NET 10 TryGetData 消除 WFDEV005 警告并正确释放流）
+            if (items.Count == 0 && Clipboard.TryGetData<MemoryStream>("PNG", out var pngStream) && pngStream != null)
+            {
+                using (pngStream)
                 {
-                    byte[] raw = ms.ToArray();
-                    items.Add(new Dictionary<string, object>
+                    if (pngStream.Length > 0)
                     {
-                        ["name"] = $"粘贴图片_{DateTime.Now:HHmmss}.png",
-                        ["mime"] = "image/png",
-                        ["base64"] = Convert.ToBase64String(raw),
-                        ["size"] = raw.Length,
-                    });
+                        byte[] raw = pngStream.ToArray();
+                        items.Add(new Dictionary<string, object>
+                        {
+                            ["name"] = $"粘贴图片_{DateTime.Now:HHmmss}.png",
+                            ["mime"] = "image/png",
+                            ["base64"] = Convert.ToBase64String(raw),
+                            ["size"] = raw.Length,
+                        });
+                    }
                 }
             }
 
-            // 3. 通用 GDI 位图（截图工具 / 微信右键复制 / 浏览器复制图片）
+            // 4. 通用 GDI 位图（截图工具 / 微信右键复制 / 浏览器复制图片）
             if (items.Count == 0 && Clipboard.ContainsImage())
             {
                 using var img = Clipboard.GetImage();
@@ -260,13 +334,19 @@ internal sealed class MainForm : Form
         {
             switch (action)
             {
+                case "hostReady":
+                    _hostReady = true;
+                    FlushInitialFiles();
+                    ResolveJS(id, true, new { ok = true });
+                    break;
+
                 case "getInfo":
                     ResolveJS(id, true, new
                     {
                         platform = "windows",
                         engine = "VTracer 1.0",
                         arch = "x64",
-                        version = "1.0.0",
+                        version = AppVersion,
                     });
                     break;
 
@@ -306,12 +386,18 @@ internal sealed class MainForm : Form
                 case "copyImage":
                 {
                     string b64 = data.TryGetProperty("base64", out var bEl) ? (bEl.GetString() ?? "") : "";
+                    if (string.IsNullOrWhiteSpace(b64))
+                    {
+                        ResolveJS(id, false, "无效的图片数据");
+                        return;
+                    }
                     byte[] bytes = Convert.FromBase64String(b64);
                     using var msImg = new MemoryStream(bytes);
                     using var bmp = new Bitmap(msImg);
+                    using var pngCopy = new MemoryStream(bytes);
                     var dataObj = new DataObject();
-                    dataObj.SetData(DataFormats.Bitmap, true, new Bitmap(bmp));
-                    dataObj.SetData("PNG", false, new MemoryStream(bytes));
+                    dataObj.SetData(DataFormats.Bitmap, true, bmp);
+                    dataObj.SetData("PNG", false, pngCopy);
                     Clipboard.SetDataObject(dataObj, true);
                     ResolveJS(id, true, new { ok = true });
                     break;
@@ -325,8 +411,8 @@ internal sealed class MainForm : Form
                         Title = allowSvg ? "选择图片或 SVG 文件" : "选择要描摹的图片",
                         Multiselect = true,
                         Filter = allowSvg
-                            ? "图片与 SVG|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.svg|所有文件|*.*"
-                            : "图片文件|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico|所有文件|*.*",
+                            ? "图片与 SVG|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.heic;*.heif;*.avif;*.svg|所有文件|*.*"
+                            : "图片文件|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.heic;*.heif;*.avif|所有文件|*.*",
                     };
                     if (dlg.ShowDialog(this) == DialogResult.OK && dlg.FileNames.Length > 0)
                     {
@@ -428,7 +514,7 @@ internal sealed class MainForm : Form
                     }
                     else
                     {
-                        ResolveJS(id, true, new { saved = false });
+                        ResolveJS(id, true, new { saved = false, count = 0 });
                     }
                     break;
                 }
@@ -436,40 +522,8 @@ internal sealed class MainForm : Form
                 case "fetchRemoteImage":
                 {
                     string urlStr = data.TryGetProperty("url", out var uEl) ? (uEl.GetString() ?? "") : "";
-                    if (!Uri.TryCreate(urlStr, UriKind.Absolute, out var u) || (u.Scheme != "http" && u.Scheme != "https"))
-                    {
-                        ResolveJS(id, true, (object?)null);
-                        return;
-                    }
-                    using var req = new HttpRequestMessage(HttpMethod.Get, u);
-                    req.Headers.UserAgent.ParseAdd("Mozilla/5.0 TraceStudio/1.0");
-                    using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
-                    if (!resp.IsSuccessStatusCode)
-                    {
-                        ResolveJS(id, true, (object?)null);
-                        return;
-                    }
-                    byte[] raw = await resp.Content.ReadAsByteArrayAsync();
-                    if (raw.Length == 0 || raw.Length > MaxRemoteBytes)
-                    {
-                        ResolveJS(id, true, (object?)null);
-                        return;
-                    }
-                    string? ext = DetectExtByMagic(raw);
-                    if (ext == null)
-                    {
-                        ResolveJS(id, true, (object?)null);
-                        return;
-                    }
-                    string name = Path.GetFileName(u.LocalPath);
-                    if (string.IsNullOrWhiteSpace(name)) name = $"网络图片_{DateTime.Now:HHmmss}.{ext}";
-                    ResolveJS(id, true, new
-                    {
-                        name,
-                        mime = MimeMap.GetValueOrDefault(ext, "image/png"),
-                        base64 = Convert.ToBase64String(raw),
-                        size = raw.Length,
-                    });
+                    var fetched = await FetchRemoteImageSafeAsync(urlStr);
+                    ResolveJS(id, true, fetched);
                     break;
                 }
 
@@ -508,7 +562,8 @@ internal sealed class MainForm : Form
         if (!File.Exists(_vtracerExe))
             throw new FileNotFoundException($"找不到 VTracer 引擎：{_vtracerExe}");
 
-        CancellationTokenSource cts = new();
+        CancellationTokenSource cts = new(TraceTimeoutMs);
+        bool externalCancel = false;
         if (cancelPrev)
         {
             CancelActiveTrace();
@@ -521,6 +576,7 @@ internal sealed class MainForm : Form
         Directory.CreateDirectory(tmpDir);
         string inPath = Path.Combine(tmpDir, "input." + ext);
         string outPath = Path.Combine(tmpDir, "output.svg");
+        Process? proc = null;
 
         try
         {
@@ -531,25 +587,43 @@ internal sealed class MainForm : Form
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardError = true,
-                RedirectStandardOutput = true,
+                RedirectStandardOutput = false,
             };
             psi.ArgumentList.Add(inPath);
             psi.ArgumentList.Add(outPath);
             AppendCliArgs(psi.ArgumentList, opts);
 
             var sw = Stopwatch.StartNew();
-            using var proc = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 vtracer.exe");
+            proc = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 vtracer.exe");
             if (cancelPrev)
             {
-                lock (_traceLock) { _activeTraceProc = proc; }
+                lock (_traceLock)
+                {
+                    if (_activeTraceCts != cts || cts.IsCancellationRequested)
+                    {
+                        externalCancel = true;
+                        try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                        throw new OperationCanceledException();
+                    }
+                    _activeTraceProc = proc;
+                }
             }
+
+            using var reg = cts.Token.Register(() =>
+            {
+                try { if (proc is { HasExited: false }) proc.Kill(entireProcessTree: true); } catch { }
+            });
 
             string stderr = await proc.StandardError.ReadToEndAsync(cts.Token);
             await proc.WaitForExitAsync(cts.Token);
             sw.Stop();
 
             if (cts.IsCancellationRequested)
-                throw new OperationCanceledException();
+            {
+                lock (_traceLock) { externalCancel = cancelPrev && _activeTraceCts != cts; }
+                if (externalCancel) throw new OperationCanceledException();
+                throw new TimeoutException("描摹超时（超过 120 秒），请先缩小图像尺寸或调高碎斑过滤");
+            }
 
             if (proc.ExitCode != 0 || !File.Exists(outPath))
                 throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? $"VTracer 退出码 {proc.ExitCode}" : stderr.Trim());
@@ -557,8 +631,25 @@ internal sealed class MainForm : Form
             string svg = await File.ReadAllTextAsync(outPath, Encoding.UTF8, cts.Token);
             return (svg, Math.Max(1, (int)Math.Round(sw.Elapsed.TotalMilliseconds)));
         }
+        catch (OperationCanceledException) when (!externalCancel)
+        {
+            bool superseded = false;
+            lock (_traceLock) { superseded = cancelPrev && _activeTraceCts != cts; }
+            if (superseded) throw;
+            throw new TimeoutException("描摹超时（超过 120 秒），请先缩小图像尺寸或调高碎斑过滤");
+        }
         finally
         {
+            if (proc != null)
+            {
+                try
+                {
+                    if (!proc.HasExited) proc.Kill(entireProcessTree: true);
+                    proc.WaitForExit(1500);
+                }
+                catch { }
+                proc.Dispose();
+            }
             if (cancelPrev)
             {
                 lock (_traceLock)
@@ -576,7 +667,15 @@ internal sealed class MainForm : Form
         if (o.ValueKind != JsonValueKind.Object) return;
 
         string? Str(string k) => o.TryGetProperty(k, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
-        double? Num(string k) => o.TryGetProperty(k, out var el) && el.ValueKind == JsonValueKind.Number ? el.GetDouble() : null;
+        double? Num(string k)
+        {
+            if (o.TryGetProperty(k, out var el) && el.ValueKind == JsonValueKind.Number)
+            {
+                double v = el.GetDouble();
+                if (double.IsFinite(v)) return v;
+            }
+            return null;
+        }
         bool Bool(string k) => o.TryGetProperty(k, out var el) && el.ValueKind == JsonValueKind.True;
 
         var clustering = Str("clustering");
@@ -608,6 +707,7 @@ internal sealed class MainForm : Form
             args.Add(Math.Clamp((int)Math.Round(th), 0, 255).ToString(Inv));
         }
 
+        bool usedPalette = false;
         if (o.TryGetProperty("palette", out var palEl) && palEl.ValueKind == JsonValueKind.Array)
         {
             var hexes = new List<string>();
@@ -617,9 +717,14 @@ internal sealed class MainForm : Form
                 if (!string.IsNullOrEmpty(h) && Regex.IsMatch(h, "^#[0-9a-fA-F]{6}$"))
                     hexes.Add(h.ToLowerInvariant());
             }
-            if (hexes.Count > 0) { args.Add("--palette"); args.Add(string.Join(",", hexes)); }
+            if (hexes.Count > 0)
+            {
+                args.Add("--palette");
+                args.Add(string.Join(",", hexes));
+                usedPalette = true;
+            }
         }
-        else if (Num("maxColors") is double mc && mc >= 2)
+        if (!usedPalette && Num("maxColors") is double mc && mc >= 2)
         {
             args.Add("--max-colors");
             args.Add(Math.Clamp((int)Math.Round(mc), 2, 64).ToString(Inv));
@@ -679,13 +784,159 @@ internal sealed class MainForm : Form
         if (b.Length >= 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F' && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') return "webp";
         if (b.Length >= 4 && b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8') return "gif";
         if (b.Length >= 2 && b[0] == 'B' && b[1] == 'M') return "bmp";
-        if (b.Length >= 4 && ((b[0] == 'I' && b[1] == 'I' && b[2] == 0x2A) || (b[0] == 'M' && b[1] == 'M' && b[3] == 0x2A))) return "tif";
+        if (b.Length >= 4 && ((b[0] == 'I' && b[1] == 'I' && b[2] == 0x2A && b[3] == 0x00) ||
+                              (b[0] == 'M' && b[1] == 'M' && b[2] == 0x00 && b[3] == 0x2A))) return "tif";
+        if (b.Length >= 12 && b[4] == 'f' && b[5] == 't' && b[6] == 'y' && b[7] == 'p')
+        {
+            string brand = Encoding.ASCII.GetString(b, 8, 4);
+            if (brand is "heic" or "heix" or "hevc" or "mif1") return "heic";
+            if (brand is "avif" or "avis") return "avif";
+        }
         if (b.Length >= 16)
         {
-            string head = Encoding.UTF8.GetString(b, 0, Math.Min(256, b.Length));
-            if (head.Contains("<svg", StringComparison.OrdinalIgnoreCase)) return "svg";
+            string head = Encoding.UTF8.GetString(b, 0, Math.Min(256, b.Length)).TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
+            if (head.StartsWith("<svg", StringComparison.OrdinalIgnoreCase) ||
+                (head.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase) && head.Contains("<svg", StringComparison.OrdinalIgnoreCase)))
+                return "svg";
         }
         return null;
+    }
+
+    private static bool IsPrivateIp(IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        byte[] b = ip.GetAddressBytes();
+        if (ip.AddressFamily == AddressFamily.InterNetwork && b.Length == 4)
+        {
+            return b[0] == 0 || b[0] == 10 || b[0] == 127
+                || (b[0] == 169 && b[1] == 254)
+                || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
+                || (b[0] == 192 && b[1] == 168)
+                || (b[0] == 100 && b[1] >= 64 && b[1] <= 127)
+                || b[0] >= 224;
+        }
+        if (ip.AddressFamily == AddressFamily.InterNetworkV6 && b.Length == 16)
+        {
+            return IPAddress.IsLoopback(ip)
+                || ip.Equals(IPAddress.IPv6None)
+                || ip.Equals(IPAddress.IPv6Any)
+                || ip.IsIPv6LinkLocal
+                || ip.IsIPv6SiteLocal
+                || ip.IsIPv6Multicast
+                || (b[0] & 0xFE) == 0xFC;
+        }
+        return true;
+    }
+
+    private static async Task<bool> IsPublicRemoteUriAsync(Uri u)
+    {
+        if (u.Scheme is not ("http" or "https")) return false;
+        string host = u.DnsSafeHost.ToLowerInvariant();
+        if (string.IsNullOrEmpty(host) || host == "localhost" || host.EndsWith(".localhost") || host.EndsWith(".local"))
+            return false;
+        try
+        {
+            var addrs = IPAddress.TryParse(host, out var parsed)
+                ? new[] { parsed }
+                : await Dns.GetHostAddressesAsync(host);
+            return addrs.Length > 0 && addrs.All(a => !IsPrivateIp(a));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static async Task<object?> FetchRemoteImageSafeAsync(string urlStr)
+    {
+        if (!Uri.TryCreate(urlStr, UriKind.Absolute, out var cur)) return null;
+        for (int hop = 0; hop < 5; hop++)
+        {
+            if (!await IsPublicRemoteUriAsync(cur)) return null;
+            using var req = new HttpRequestMessage(HttpMethod.Get, cur);
+            req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 TraceStudio/" + AppVersion);
+            req.Headers.Referrer = new Uri($"{cur.Scheme}://{cur.Authority}/");
+            using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
+            int code = (int)resp.StatusCode;
+            if (code is 301 or 302 or 303 or 307 or 308 && resp.Headers.Location != null)
+            {
+                cur = resp.Headers.Location.IsAbsoluteUri ? resp.Headers.Location : new Uri(cur, resp.Headers.Location);
+                continue;
+            }
+            if (!resp.IsSuccessStatusCode) return null;
+            if (resp.Content.Headers.ContentLength is long cl && cl > MaxRemoteBytes) return null;
+
+            await using var stream = await resp.Content.ReadAsStreamAsync();
+            using var ms = new MemoryStream();
+            byte[] buf = new byte[32 * 1024];
+            int n;
+            while ((n = await stream.ReadAsync(buf)) > 0)
+            {
+                if (ms.Length + n > MaxRemoteBytes) return null;
+                ms.Write(buf, 0, n);
+            }
+            byte[] raw = ms.ToArray();
+            if (raw.Length == 0) return null;
+            string? ext = DetectExtByMagic(raw);
+            if (ext == null) return null;
+            string name = Path.GetFileName(cur.LocalPath);
+            if (string.IsNullOrWhiteSpace(name) || name.Length > 80) name = $"网络图片_{DateTime.Now:HHmmss}.{ext}";
+            return new
+            {
+                name,
+                mime = MimeMap.GetValueOrDefault(ext, "image/png"),
+                base64 = Convert.ToBase64String(raw),
+                size = raw.Length,
+            };
+        }
+        return null;
+    }
+
+    private void RestoreWindowBounds()
+    {
+        try
+        {
+            string path = Path.Combine(_stateDir, "window.json");
+            if (!File.Exists(path)) return;
+            using var doc = JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
+            var r = doc.RootElement;
+            int x = r.GetProperty("x").GetInt32();
+            int y = r.GetProperty("y").GetInt32();
+            int w = Math.Max(MinimumSize.Width, r.GetProperty("w").GetInt32());
+            int h = Math.Max(MinimumSize.Height, r.GetProperty("h").GetInt32());
+            bool max = r.TryGetProperty("maximized", out var mEl) && mEl.GetBoolean();
+            var rect = new Rectangle(x, y, w, h);
+            if (Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(new Rectangle(x + 40, y + 20, Math.Min(w, 200), 60))))
+            {
+                StartPosition = FormStartPosition.Manual;
+                Bounds = rect;
+            }
+            else
+            {
+                Size = new Size(w, h);
+            }
+            if (max) WindowState = FormWindowState.Maximized;
+        }
+        catch { }
+    }
+
+    private void SaveWindowBounds()
+    {
+        try
+        {
+            Directory.CreateDirectory(_stateDir);
+            var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            var payload = new
+            {
+                x = b.X,
+                y = b.Y,
+                w = Math.Max(MinimumSize.Width, b.Width),
+                h = Math.Max(MinimumSize.Height, b.Height),
+                maximized = WindowState == FormWindowState.Maximized,
+            };
+            File.WriteAllText(Path.Combine(_stateDir, "window.json"), JsonSerializer.Serialize(payload), new UTF8Encoding(false));
+        }
+        catch { }
     }
 
     private static string SanitizeFileName(string name)
@@ -703,22 +954,28 @@ internal sealed class MainForm : Form
         _ = DwmSetWindowAttribute(Handle, 19, ref val, sizeof(int));
     }
 
+    private void SafeExecScript(string js)
+    {
+        if (IsDisposed || Disposing || _webView.IsDisposed || _webView.CoreWebView2 == null) return;
+        try { _ = _webView.CoreWebView2.ExecuteScriptAsync(js); } catch { }
+    }
+
     private void ResolveJS(int id, bool ok, object? payload)
     {
-        if (id <= 0 || _webView.CoreWebView2 == null) return;
+        if (id <= 0 || IsDisposed || _webView.IsDisposed || _webView.CoreWebView2 == null) return;
         string json = JsonSerializer.Serialize(payload);
         string js = $"window.__traceBridgeResolve({id}, {(ok ? "true" : "false")}, {json});";
-        if (InvokeRequired) BeginInvoke(() => _webView.CoreWebView2?.ExecuteScriptAsync(js));
-        else _webView.CoreWebView2.ExecuteScriptAsync(js);
+        if (InvokeRequired) BeginInvoke(() => SafeExecScript(js));
+        else SafeExecScript(js);
     }
 
     private void EmitEvent(string name, object detail)
     {
-        if (_webView.CoreWebView2 == null) return;
+        if (IsDisposed || _webView.IsDisposed || _webView.CoreWebView2 == null) return;
         string nameJson = JsonSerializer.Serialize(name);
         string detailJson = JsonSerializer.Serialize(detail);
         string js = $"window.__traceBridgeEvent && window.__traceBridgeEvent({nameJson}, {detailJson});";
-        if (InvokeRequired) BeginInvoke(() => _webView.CoreWebView2?.ExecuteScriptAsync(js));
-        else _webView.CoreWebView2.ExecuteScriptAsync(js);
+        if (InvokeRequired) BeginInvoke(() => SafeExecScript(js));
+        else SafeExecScript(js);
     }
 }

@@ -29,21 +29,31 @@
 
 ## 本地运行与打包
 
-> 前端完全零依赖（原生 ES Modules，无需 `npm install`）。构建前请将官方 [VTracer 1.0.0](https://github.com/visioncortex/vtracer/releases/tag/1.0.0) 可执行文件放入 `bin/`（macOS: `bin/vtracer`，Windows: `bin/vtracer.exe`）。
+> 前端完全零依赖（原生 ES Modules，无需 `npm install`）。构建前运行 `zsh scripts/fetch-vtracer.sh` 一键下载官方 [VTracer 1.0.0](https://github.com/visioncortex/vtracer/releases/tag/1.0.0) 双端可执行文件到 `bin/`（macOS: `bin/vtracer`，Windows: `bin/vtracer.exe`）。版本号统一由 [`version.json`](version.json) 管理。
 
 ```bash
+# 首次构建：下载官方 VTracer 1.0.0 双端内核（macOS arm64 + Windows x64）
+zsh scripts/fetch-vtracer.sh
+
 # 本地浏览器调试服务（需要 Node.js 20+）
 node scripts/dev-server.mjs
 
-# 打包 macOS Apple Silicon 原生 .app（需要 Xcode Command Line Tools）
+# 打包 macOS Apple Silicon 原生 .app 与 .zip（需要 Xcode Command Line Tools）
 zsh scripts/build-mac.sh
 
-# 交叉编译 Windows 64位便携版 .zip（需要 .NET 10 SDK）
+# 交叉编译 Windows 64位便携版与 UTF-8 .zip（需要 .NET 10 SDK）
 zsh scripts/build-win.sh
 
 # 同时构建双端
 zsh scripts/build-all.sh
 ```
+
+## 更新日志
+
+### v1.1.0
+- **描摹引擎与画布交互**：修复默认 `2 并排` 视图下吸管 (`I`) 与橡皮擦 (`E`) 无法点选、ROI 框选仅限左侧、缩放条中心偏移及按 `X` 偷看原图跳位问题；新增窗口失焦自动释放 `Space`/`X`；修复切换文件时 `traceSeq`/`AbortError` 状态残留、撤销恢复丢失 ROI/颜色编辑与预设切换参数泄漏；用 256 项 LUT 替换 `ctx.filter` 兼容旧版 WKWebView；修复超大图 PDF 导出超过 65k 曲线段时的栈溢出与 `fill="none"` 误判为黑色问题；优化防跑色延迟拷贝（4K 省 ~48 MB 内存）并先取浅色阴影色板再去灰边、米白纸边不再泛白晕；统一使用 `140px` 缩略图与 SVG 体积估算缓存。
+- **双模式拼图与界面精简**：支持从底部素材托盘直接指针拖入任意网格；修复 90° 旋转格子的 `填满格子`/适配计算、拖边与删格时按比例保持 `panX/panY`、十字角点与 T 型交界参考线、方向键微调同步自由拉伸框；网格滚轮缩放支持防抖合并撤销；`自由拼图` 支持多选图层批量 `置顶/上移/下移/置底`（`PageUp/PageDown`）与 `Shift` 追加旋转 AABB 框选；混合矢量 SVG 导出新增 `<feDropShadow>` 柔和投影与内嵌 SVG `id` 自动防冲突命名空间；精简重复文案、补齐深色画板对比度并清理 193 行冗余 CSS；Toast 撤销按钮同步支持拼图撤销。
+- **Windows / macOS 原生壳与构建**：Windows 端修复标题栏拖拽崩溃、快捷键提示自动映射为 `Ctrl/Shift/Alt/Del/文件夹`、`Ctrl+V` 不抢占文本输入并新增 `CF_HTML` 本地图片提取、消除 `.NET 10` `WFDEV005` 警告与 `copyImage` GDI 泄漏、修复 `vtracer.exe` stdout 死锁/超时与 `palette: []` 跳过限色问题、新增窗口位置记忆；macOS 端修复拖拽 `pasteboard` 异步过期与 `stderr` 管道死锁、`⌘V/⌘Z/⇧⌘Z` 尊重文本框编辑、丰富 `视图` 菜单并默认关闭开发者工具（`--devtools` 按需开启）；双端新增 `hostReady` 启动握手、远程图片 SSRF 私有 IP 拦截与 40 MB 流式上限、原子 PDF 写入；`version.json` 统一版本号，Windows `.zip` 强制写入 UTF-8 EFS 标记与 CRLF 说明书。
 
 ## 开源许可
 

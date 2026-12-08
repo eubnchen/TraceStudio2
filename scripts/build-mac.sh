@@ -7,15 +7,16 @@ PROJECT_HOME="$(cd "$REPO_DIR/.." && pwd)"
 SHELL_DIR="$REPO_DIR/shells/macos"
 VTRACER_BIN="$REPO_DIR/bin/vtracer"
 
-VERSION="1.0.0"
-BUILD_NO="1"
+VERSION="$(python3 -c "import json; print(json.load(open('$REPO_DIR/version.json'))['version'])")"
+BUILD_NO="$(python3 -c "import json; print(json.load(open('$REPO_DIR/version.json'))['build'])")"
 APP_NAME="描摹工作台 TraceStudio"
 EXEC_NAME="TraceStudio"
 OUT_DIR="$PROJECT_HOME/发布/v$VERSION"
 APP_BUNDLE="$OUT_DIR/$APP_NAME.app"
+ZIP_OUT="$OUT_DIR/TraceStudio-v${VERSION}-macos-arm64.zip"
 
 if [[ ! -x "$VTRACER_BIN" ]]; then
-  echo "缺少 $VTRACER_BIN，请先下载 VTracer 1.0.0 macOS arm64 可执行文件。" >&2
+  echo "缺少 $VTRACER_BIN，请先运行 zsh scripts/fetch-vtracer.sh 下载 VTracer 1.0.0 引擎。" >&2
   exit 1
 fi
 
@@ -53,6 +54,7 @@ swiftc -O -swift-version 5 \
 echo "==> [3/4] 装配前端资源与 VTracer 1.0.0 内核..."
 cp -X "$BUILD_TMP/AppIcon.icns" "$STAGE_APP/Contents/Resources/AppIcon.icns"
 cp -RX "$REPO_DIR/src/"* "$STAGE_APP/Contents/Resources/web/"
+find "$STAGE_APP/Contents/Resources/web" -name ".DS_Store" -delete 2>/dev/null || true
 cp -X "$VTRACER_BIN" "$STAGE_APP/Contents/Resources/bin/vtracer"
 chmod +x "$STAGE_APP/Contents/Resources/bin/vtracer"
 
@@ -102,6 +104,9 @@ cat > "$STAGE_APP/Contents/Info.plist" << EOF
         <string>com.compuserve.gif</string>
         <string>com.microsoft.bmp</string>
         <string>public.tiff</string>
+        <string>public.heic</string>
+        <string>com.microsoft.ico</string>
+        <string>public.svg-image</string>
       </array>
     </dict>
   </array>
@@ -109,14 +114,20 @@ cat > "$STAGE_APP/Contents/Info.plist" << EOF
 </plist>
 EOF
 
-echo "==> [4/4] 清理扩展属性并执行本地 Ad-Hoc 签名..."
+echo "==> [4/4] 清理扩展属性、逐层 Ad-Hoc 签名并生成发布 .zip..."
 xattr -cr "$STAGE_APP" 2>/dev/null || true
 codesign --force --sign - "$STAGE_APP/Contents/Resources/bin/vtracer"
-codesign --force --deep --sign - "$STAGE_APP"
+codesign --force --sign - "$STAGE_APP"
+codesign --verify --deep --strict "$STAGE_APP"
 
 mkdir -p "$OUT_DIR"
-rm -rf "$APP_BUNDLE"
-cp -R "$STAGE_APP" "$APP_BUNDLE"
+rm -rf "$APP_BUNDLE" "$ZIP_OUT"
+# 直接从 /tmp 无 iCloud 扩展属性的 $STAGE_APP 打包 .zip，确保 GitHub 分发包签名零 detritus
+COPYFILE_DISABLE=1 ditto -c -k --norsrc --noextattr --keepParent "$STAGE_APP" "$ZIP_OUT"
+ditto --norsrc --noextattr "$STAGE_APP" "$APP_BUNDLE"
+xattr -d com.apple.FinderInfo "$APP_BUNDLE" 2>/dev/null || true
+codesign --verify --deep --strict "$APP_BUNDLE" || true
 
-echo "==> 打包完成：$APP_BUNDLE"
-du -sh "$APP_BUNDLE"
+echo "==> 打包完成："
+echo "  · 应用包: $APP_BUNDLE ($(du -sh "$APP_BUNDLE" | awk '{print $1}'))"
+echo "  · 压缩包: $ZIP_OUT ($(du -sh "$ZIP_OUT" | awk '{print $1}'))"

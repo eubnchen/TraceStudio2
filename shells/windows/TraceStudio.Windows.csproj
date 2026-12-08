@@ -25,7 +25,7 @@
     <Description>轻量高精度位图转矢量描摹与自由拼图工作台（基于 VTracer 1.0）</Description>
     <Company>TraceStudio</Company>
     <Copyright>© TraceStudio</Copyright>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
 
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>

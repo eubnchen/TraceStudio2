@@ -29,15 +29,49 @@ export function onHostEvent(fn) {
   return () => eventListeners.delete(fn);
 }
 
-function invokeNative(action, data = {}) {
+// 跨平台快捷键文案转换（Windows 自动将 ⌘/⇧/⌥/⌫/访达 映射为 Ctrl/Shift/Alt/Del/文件夹）
+export function formatPlatformText(str) {
+  if (!str || !isWinNative()) return str;
+  return String(str)
+    .replace(/⇧⌘/g, 'Ctrl+Shift+')
+    .replace(/⌘/g, 'Ctrl+')
+    .replace(/⇧/g, 'Shift+')
+    .replace(/⌥/g, 'Alt+')
+    .replace(/⌫/g, 'Del')
+    .replace(/访达/g, '文件夹');
+}
+
+export function applyPlatformLabels(root = document) {
+  if (!isWinNative()) return;
+  for (const el of root.querySelectorAll('.hk, .ret, .kbd, .kbd-mini')) {
+    if (el.childElementCount === 0 && /[⌘⇧⌥⌫]/.test(el.textContent || '')) {
+      el.textContent = formatPlatformText(el.textContent);
+    }
+  }
+  for (const el of root.querySelectorAll('[title]')) {
+    const t = el.getAttribute('title');
+    if (t && /[⌘⇧⌥⌫]|访达/.test(t)) el.setAttribute('title', formatPlatformText(t));
+  }
+}
+
+function invokeNative(action, data = {}, timeoutMs = 150000) {
   return new Promise((resolve, reject) => {
     const id = reqSeq++;
-    pending.set(id, { resolve, reject });
+    const timer = timeoutMs > 0
+      ? setTimeout(() => {
+          if (pending.delete(id)) reject(new Error(`原生操作超时 (${action})`));
+        }, timeoutMs)
+      : null;
+    pending.set(id, {
+      resolve: (v) => { if (timer) clearTimeout(timer); resolve(v); },
+      reject: (e) => { if (timer) clearTimeout(timer); reject(e); },
+    });
     if (isMacNative()) {
       window.webkit.messageHandlers.traceStudio.postMessage({ id, action, data });
     } else if (isWinNative()) {
       window.chrome.webview.postMessage(JSON.stringify({ id, action, data }));
     } else {
+      if (timer) clearTimeout(timer);
       pending.delete(id);
       reject(new Error('未检测到原生宿主环境'));
     }
@@ -50,6 +84,12 @@ export const bridge = {
   isNative: isNativeHost,
   isMac: isMacNative,
   isWindows: isWinNative,
+
+  notifyReady() {
+    if (isNativeHost()) {
+      invokeNative('hostReady', {}, 10000).catch(() => {});
+    }
+  },
 
   async getRuntimeInfo() {
     if (isNativeHost()) {
@@ -79,17 +119,21 @@ export const bridge = {
     const ctrl = cancelPrevious ? new AbortController() : null;
     if (ctrl) activeFetchController = ctrl;
 
-    const res = await fetch('/api/trace', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pngBase64, options }),
-      signal: ctrl?.signal,
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.error || `描摹失败 (${res.status})`);
+    try {
+      const res = await fetch('/api/trace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pngBase64, options }),
+        signal: ctrl?.signal,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `描摹失败 (${res.status})`);
+      }
+      return data; // { svg, elapsedMs }
+    } finally {
+      if (ctrl && activeFetchController === ctrl) activeFetchController = null;
     }
-    return data; // { svg, elapsedMs }
   },
 
   async copySvg(svgText) {

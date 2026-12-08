@@ -26,8 +26,7 @@ export const DEFAULT_CONFIG = {
   preserveShadows: false,       // 浅色/阴影感知取色：保住卡通腮红、帽檐/衣褶/鞋底浅影
   contrast: 0,                  // -40..+60
   brightness: 0,                // -40..+40
-  denoise: 0,                   // 0 | 1 | 2
-  gradientOutline: false,       // 0.3.5 渐变取轮廓（浅底金色/金属/细字单色轮廓）
+  gradientOutline: false,       // 渐变取轮廓（浅底金色/金属/细字单色轮廓）
   gradientBias: 0,              // -18..+24 掩模对比偏移
   smartColors: false,           // 0.3.5 品牌色板 · 7 色相家族智能主色
   brandCount: 6,                // 2..12 智能主色数
