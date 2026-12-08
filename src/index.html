@@ -1,0 +1,1347 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>描摹工作台 TraceStudio</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app" data-workspace="trace">
+
+    <!-- 1. 顶部标题栏：双工作台键帽切换（不再堆叠文件标签，文件统一下沉底部栏） -->
+    <header id="titlebar" class="titlebar">
+      <div class="traffic-spacer" aria-hidden="true"></div>
+
+      <nav class="ws-switcher" role="tablist" aria-label="工作台切换">
+        <button id="wsBtnTrace" class="key sm ws-tab pressed" data-ws="trace" role="tab" aria-selected="true" type="button" title="切换到描摹工作台 (⌘1)">
+          <span class="ws-badge">描</span>
+          <span class="ws-title">描摹工作台</span>
+          <small class="ws-sub">TRACE</small>
+          <i class="led"></i>
+        </button>
+        <button id="wsBtnCollage" class="key sm ws-tab" data-ws="collage" role="tab" aria-selected="false" type="button" title="切换到自由拼图工作台 (⌘2)">
+          <span class="ws-badge">拼</span>
+          <span class="ws-title">自由拼图工作台</span>
+          <small class="ws-sub">COLLAGE</small>
+          <i class="led"></i>
+        </button>
+      </nav>
+
+      <div class="spacer drag-zone"></div>
+
+      <div class="title-actions">
+        <!-- 描摹工作台右侧动作 -->
+        <button id="btnOpenTop" class="key sm queue-btn only-trace" title="打开/追加图片 (⌘O)" type="button">
+          <svg class="btn-ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          <span>导入</span>
+        </button>
+        <button id="btnBatchToggle" class="key sm queue-btn only-trace hidden" title="展开/收起底部文件栏 (B)" type="button">
+          <span>文件</span>
+          <b id="batchCountBadge">0</b>
+        </button>
+
+        <!-- 自由拼图工作台右侧动作 -->
+        <button id="colBtnAddTop" class="key sm queue-btn only-collage" title="添加图片/SVG 到拼图画布 (⌘O)" type="button">
+          <svg class="btn-ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          <span>加图</span>
+        </button>
+        <button id="colBtnTrayToggle" class="key sm queue-btn only-collage pressed" title="展开/收起底部素材托盘 (B)" type="button">
+          <span>素材</span>
+          <b id="colTrayCountBadge">0</b>
+        </button>
+
+        <button id="btnTheme" class="key sm theme-btn" title="切换 暖灰键帽 / 石墨深色" type="button" aria-label="切换主题">
+          <svg id="iconSun" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2.5v2M12 19.5v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.5 12h2M19.5 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>
+          </svg>
+          <svg id="iconMoon" class="hidden" viewBox="0 0 24 24">
+            <path d="M20.5 13.2A8.5 8.5 0 1 1 10.8 3.5a6.6 6.6 0 0 0 9.7 9.7z" fill="currentColor" stroke="none"/>
+          </svg>
+        </button>
+
+        <!-- 描摹主 CTA -->
+        <button id="btnCopySvg" class="key yellow akey only-trace" title="复制 SVG 代码 (⇧⌘C)" type="button" disabled>
+          <span>复制 SVG</span>
+          <span class="hk">⇧⌘C</span>
+        </button>
+        <button id="btnExportTop" class="key red akey only-trace" title="导出文件 (⌘S / ⇧⌘E)" type="button" disabled>
+          <span>导出</span>
+          <span class="hk">⌘S</span>
+        </button>
+
+        <!-- 拼图主 CTA -->
+        <button id="colBtnSendTrace" class="key yellow akey only-collage" title="将当前拼图合成为图片并送入描摹工作台" type="button" disabled>
+          <span>送去描摹</span>
+          <span class="hk">→描</span>
+        </button>
+        <button id="colBtnExportTop" class="key red akey only-collage" title="导出拼图文件 (⌘S / ⇧⌘E)" type="button" disabled>
+          <span>导出拼图</span>
+          <span class="hk">⌘S</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 2A. 描摹快捷视图与缩放触控条 -->
+    <div class="strip only-trace">
+      <span class="strip-label">VIEW</span>
+      <div id="viewModes" class="view-group" role="tablist" aria-label="视图模式">
+        <button class="key sm vkey" data-view="split" type="button" title="卷帘对比 (1)">
+          <span class="n">1</span><span>对比</span><i class="led"></i>
+        </button>
+        <button class="key sm vkey pressed" data-view="side" type="button" title="左右并排同步对比 · 拖任一侧同步锁定坐标 (2)">
+          <span class="n">2</span><span>并排</span><i class="led"></i>
+        </button>
+        <button class="key sm vkey" data-view="vector" type="button" title="纯矢量 (3)">
+          <span class="n">3</span><span>矢量</span><i class="led"></i>
+        </button>
+        <button class="key sm vkey" data-view="original" type="button" title="原图 (4)">
+          <span class="n">4</span><span>原图</span><i class="led"></i>
+        </button>
+        <button class="key sm vkey" data-view="wireframe" type="button" title="纯线框 (5)">
+          <span class="n">5</span><span>线框</span><i class="led"></i>
+        </button>
+        <button class="key sm vkey" data-view="nodes" type="button" title="节点与贝塞尔手柄 (6)">
+          <span class="n">6</span><span>节点</span><i class="led"></i>
+        </button>
+      </div>
+
+      <div class="sep"></div>
+
+      <span class="strip-label">BG</span>
+      <div id="bgSwatches" class="bg-swatches" aria-label="画板底色">
+        <button class="bg-dot checker on" data-bg="checker" title="透明棋盘格" type="button"></button>
+        <button class="bg-dot" data-bg="white" style="background:#ffffff" title="纯白校色底" type="button"></button>
+        <button class="bg-dot" data-bg="gray" style="background:#d9d6cf" title="中性灰底" type="button"></button>
+        <button class="bg-dot" data-bg="dark" style="background:#262522" title="深炭底" type="button"></button>
+      </div>
+
+      <div class="sep"></div>
+
+      <div class="telemetry">
+        <div class="metric-chip"><label>路径</label><b id="statPaths">—</b></div>
+        <div class="metric-chip"><label>节点</label><b id="statNodes">—</b></div>
+        <div class="metric-chip"><label>体积</label><b id="statSize">—</b></div>
+        <div class="metric-chip hide-narrow"><label>耗时</label><b id="statTime">—</b></div>
+      </div>
+
+      <div id="zoomTouchbar" class="touchbar" title="左右拖动缩放画布">
+        <span class="lbl">ZOOM</span>
+        <div id="zoomTrack" class="track grille">
+          <div id="zoomFill" class="fillbar" style="width:35%"></div>
+          <div id="zoomThumb" class="thumb" style="left:calc(35% - 3px)"></div>
+        </div>
+        <span id="zoomVal" class="val">100%</span>
+      </div>
+      <button id="btnZoomFit" class="key sm fit-btn" title="适应画布 (⌘0)" type="button">适应</button>
+    </div>
+
+    <!-- 2B. 自由拼图快捷模式与排版触控条 -->
+    <div class="strip only-collage">
+      <div class="view-group col-mode-switch" role="tablist" aria-label="拼图子模式">
+        <button id="colModeGrid" class="key sm vkey pressed" data-col-mode="grid" type="button" title="按网格模板与分格拼图（支持拖图入格、滚轮缩放、拖动取景）">
+          <span>网格拼图</span><i class="led"></i>
+        </button>
+        <button id="colModeFree" class="key sm vkey" data-col-mode="free" type="button" title="自由摆放、旋转缩放、磁吸对齐与图层前后调整">
+          <span>自由拼图</span><i class="led"></i>
+        </button>
+      </div>
+
+      <div class="sep"></div>
+
+      <div id="colStripGridHint" class="col-strip-hint only-col-grid">
+        <span>拖动格子边框调大小 · 滚轮缩放格内图 · Delete 清空/删格</span>
+      </div>
+
+      <div id="colStripFreeTools" class="col-strip-free only-col-free">
+        <div class="view-group">
+          <button id="colActRow" class="key sm vkey" type="button" title="所有图片横向拼接，画布自动贴合">横拼</button>
+          <button id="colActCol" class="key sm vkey" type="button" title="所有图片纵向拼接，画布自动贴合">竖拼</button>
+          <button id="colActGrid" class="key sm vkey" type="button" title="自动等宽智能网格排布">网格</button>
+          <button id="colActMirror2x2" class="key sm vkey" type="button" title="四方镜像无缝拼贴（1 张时自动复制镜像为 2×2）">2×2 镜像</button>
+          <button id="colActFitBoard" class="key sm vkey" type="button" title="把画布裁剪为刚好贴合全部图片边界">贴合内容</button>
+        </div>
+
+        <div class="sep hide-narrow"></div>
+
+        <span class="strip-label hide-narrow">ALIGN</span>
+        <div class="align-group hide-narrow" id="colAlignGroup">
+          <button class="key sm al-key" data-align="left" title="左对齐" type="button">
+            <svg viewBox="0 0 24 24"><path d="M4 3v18"/><rect x="8" y="6" width="10" height="4" rx="1"/><rect x="8" y="14" width="6" height="4" rx="1"/></svg>
+          </button>
+          <button class="key sm al-key" data-align="centerX" title="水平居中" type="button">
+            <svg viewBox="0 0 24 24"><path d="M12 3v18"/><rect x="6" y="6" width="12" height="4" rx="1"/><rect x="8" y="14" width="8" height="4" rx="1"/></svg>
+          </button>
+          <button class="key sm al-key" data-align="right" title="右对齐" type="button">
+            <svg viewBox="0 0 24 24"><path d="M20 3v18"/><rect x="6" y="6" width="10" height="4" rx="1"/><rect x="10" y="14" width="6" height="4" rx="1"/></svg>
+          </button>
+          <button class="key sm al-key" data-align="top" title="顶对齐" type="button">
+            <svg viewBox="0 0 24 24"><path d="M3 4h18"/><rect x="6" y="8" width="4" height="10" rx="1"/><rect x="14" y="8" width="4" height="6" rx="1"/></svg>
+          </button>
+          <button class="key sm al-key" data-align="centerY" title="垂直居中" type="button">
+            <svg viewBox="0 0 24 24"><path d="M3 12h18"/><rect x="6" y="6" width="4" height="12" rx="1"/><rect x="14" y="8" width="4" height="8" rx="1"/></svg>
+          </button>
+          <button class="key sm al-key" data-align="bottom" title="底对齐" type="button">
+            <svg viewBox="0 0 24 24"><path d="M3 20h18"/><rect x="6" y="6" width="4" height="10" rx="1"/><rect x="14" y="10" width="4" height="6" rx="1"/></svg>
+          </button>
+        </div>
+
+        <div class="sep"></div>
+
+        <button id="colBtnSnap" class="key sm vkey pressed" type="button" title="开关边缘与中心磁吸对齐">
+          <span>磁吸</span><i class="led"></i>
+        </button>
+      </div>
+
+      <div id="colZoomTouchbar" class="touchbar" title="左右拖动缩放拼图画布">
+        <span class="lbl">ZOOM</span>
+        <div id="colZoomTrack" class="track grille">
+          <div id="colZoomFill" class="fillbar" style="width:35%"></div>
+          <div id="colZoomThumb" class="thumb" style="left:calc(35% - 3px)"></div>
+        </div>
+        <span id="colZoomVal" class="val">100%</span>
+      </div>
+      <button id="colBtnZoomFit" class="key sm fit-btn" title="适应画布 (⌘0)" type="button">适应</button>
+    </div>
+
+    <!-- 3A. 描摹左侧精简键帽工具柱（仅保留 5 枚核心高频工具） -->
+    <aside class="tools only-trace" aria-label="描摹工具箱">
+      <button class="key tool home-rest" data-tool="pan" title="抓手平移 (Space)" type="button">
+        <span class="legend tl">SPC</span>
+        <svg viewBox="0 0 24 24">
+          <path d="M18 11V6a2 2 0 0 0-4 0v4M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8l-1.3-1.3a1.9 1.9 0 0 0-2.7 2.7l4.6 4.7A6 6 0 0 0 11 22h2a6 6 0 0 0 6-6v-5a1.5 1.5 0 0 0-1-1.4z"/>
+        </svg>
+      </button>
+      <button class="key tool active-green" data-tool="split" title="A/B 卷帘对比 (A)" type="button">
+        <span class="legend tl">A</span>
+        <svg viewBox="0 0 24 24">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="2"/>
+          <path d="M12 2.5v19M8.5 12H6.5M17.5 12h-2"/>
+        </svg>
+      </button>
+      <button class="key tool" data-tool="nodes" title="节点与贝塞尔检查 (N)" type="button">
+        <span class="legend tl">N</span>
+        <svg viewBox="0 0 24 24">
+          <path d="M4 18C6 9 12 6 20 6"/>
+          <path d="M11 6h8.5" stroke-dasharray="2 2"/>
+          <rect x="2.5" y="16.5" width="3.5" height="3.5" rx="0.6" fill="currentColor"/>
+          <circle cx="11" cy="8.8" r="2.2"/>
+          <circle cx="19.5" cy="6" r="1.6" fill="currentColor"/>
+        </svg>
+      </button>
+      <div class="tool-div"></div>
+      <button class="key tool" data-tool="eyedropper" title="吸管定位颜色 · 按住 ⌥ 点击直接去底 (I)" type="button">
+        <span class="legend tl">I</span>
+        <svg viewBox="0 0 24 24">
+          <path d="M19.5 4.5a2.1 2.1 0 0 0-3 0l-2 2-1.2-1.2-1.4 1.4 1.2 1.2-7.6 7.6a2 2 0 0 0-.5.9L4 20l3.6-1a2 2 0 0 0 .9-.5l7.6-7.6 1.2 1.2 1.4-1.4-1.2-1.2 2-2a2.1 2.1 0 0 0 0-3z"/>
+        </svg>
+      </button>
+      <button class="key tool" data-tool="eraser" title="点选删除碎斑路径 · ⌘Z 撤销 (E)" type="button">
+        <span class="legend tl">E</span>
+        <svg viewBox="0 0 24 24">
+          <path d="M7 20h13"/>
+          <path d="M5.5 16.5l8.8-8.8a2 2 0 0 1 2.8 0l2.4 2.4a2 2 0 0 1 0 2.8l-7 7H8.3l-2.8-2.8a1 1 0 0 1 0-.6z"/>
+        </svg>
+      </button>
+
+      <div class="bottom-tools">
+        <div class="tool-div"></div>
+        <button id="btnUndoTool" class="key tool" title="上一步 · 撤销 (⌘Z)" type="button" disabled>
+          <span class="legend tl">Z</span>
+          <svg viewBox="0 0 24 24">
+            <path d="M9 14L4 9l5-5"/>
+            <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>
+          </svg>
+        </button>
+        <button id="btnRedoTool" class="key tool" title="下一步 · 重做 (⇧⌘Z)" type="button" disabled>
+          <span class="legend tl">Y</span>
+          <svg viewBox="0 0 24 24">
+            <path d="M15 14l5-5-5-5"/>
+            <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>
+          </svg>
+        </button>
+        <button id="btnQuickRemoveBg" class="key tool" title="一键去白底 / 恢复底色 (W)" type="button" disabled>
+          <span class="legend tl">W</span>
+          <i id="bgLed" class="led hidden"></i>
+          <svg viewBox="0 0 24 24">
+            <path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8l1.4 1.4M17.8 6.2l1.4-1.4"/>
+            <path d="M3 21l9-9"/>
+          </svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- 3B. 自由拼图左侧键帽工具柱 -->
+    <aside class="tools only-collage" aria-label="拼图工具箱">
+      <button class="key tool active-green" data-col-tool="select" title="选择与自由变换 (V)" type="button">
+        <span class="legend tl">V</span>
+        <svg viewBox="0 0 24 24"><path d="M5 3l14 9-6.2 1.4L10 19.5 5 3z"/></svg>
+      </button>
+      <button class="key tool home-rest" data-col-tool="pan" title="抓手平移 (Space)" type="button">
+        <span class="legend tl">SPC</span>
+        <svg viewBox="0 0 24 24">
+          <path d="M18 11V6a2 2 0 0 0-4 0v4M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8l-1.3-1.3a1.9 1.9 0 0 0-2.7 2.7l4.6 4.7A6 6 0 0 0 11 22h2a6 6 0 0 0 6-6v-5a1.5 1.5 0 0 0-1-1.4z"/>
+        </svg>
+      </button>
+      <div class="tool-div"></div>
+      <button id="colToolDup" class="key tool" title="复制所选图层 (⌘D)" type="button" disabled>
+        <span class="legend tl">D</span>
+        <svg viewBox="0 0 24 24">
+          <rect x="8" y="8" width="12" height="12" rx="2"/>
+          <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>
+        </svg>
+      </button>
+      <button id="colToolFlipH" class="key tool" title="水平镜像翻转 (H)" type="button" disabled>
+        <span class="legend tl">H</span>
+        <svg viewBox="0 0 24 24">
+          <path d="M12 3v18" stroke-dasharray="2.5 2"/>
+          <path d="M4 17l5-5-5-5v10z"/>
+          <path d="M20 17l-5-5 5-5v10z"/>
+        </svg>
+      </button>
+      <button id="colToolRotate" class="key tool" title="顺时针旋转 90° (R)" type="button" disabled>
+        <span class="legend tl">R</span>
+        <svg viewBox="0 0 24 24">
+          <path d="M21 12a9 9 0 1 1-2.6-6.3L21 8"/>
+          <path d="M21 3v5h-5"/>
+        </svg>
+      </button>
+
+      <div class="bottom-tools">
+        <div class="tool-div"></div>
+        <button id="colToolUndo" class="key tool" title="上一步 · 撤销 (⌘Z)" type="button" disabled>
+          <span class="legend tl">Z</span>
+          <svg viewBox="0 0 24 24">
+            <path d="M9 14L4 9l5-5"/>
+            <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>
+          </svg>
+        </button>
+        <button id="colToolRedo" class="key tool" title="下一步 · 重做 (⇧⌘Z)" type="button" disabled>
+          <span class="legend tl">Y</span>
+          <svg viewBox="0 0 24 24">
+            <path d="M15 14l5-5-5-5"/>
+            <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>
+          </svg>
+        </button>
+        <button id="colToolDelete" class="key tool" title="删除所选 (⌫)" type="button" disabled>
+          <span class="legend tl">DEL</span>
+          <svg viewBox="0 0 24 24">
+            <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>
+          </svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- 4A. 描摹中央画布舞台 -->
+    <main id="canvasStage" class="canvas-stage only-trace">
+      <!-- 空状态引导卡 -->
+      <div id="emptyState" class="empty-state">
+        <div class="drop-card">
+          <div class="drop-icon key">
+            <svg viewBox="0 0 24 24">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+          </div>
+          <h2>拖入图片，或按 <span class="kbd">⌘V</span> 直接粘贴</h2>
+          <p>支持从微信 · QQ · 浏览器 · 访达直接复制粘贴或拖拽导入（PNG / JPG / WebP / HEIC / TIFF）</p>
+          <div class="drop-actions">
+            <button id="btnEmptyOpen" class="key green primary-cta" type="button">选择图片文件</button>
+          </div>
+          <div class="sample-divider"><span>或者先试一张内置示例</span></div>
+          <div class="sample-row">
+            <button id="btnSampleLogo" class="key sm sample-btn" type="button">
+              <i class="sw-dot" style="background:#2c9f78"></i>
+              <span>山野烘焙 · 多色徽章</span>
+            </button>
+            <button id="btnSampleScan" class="key sm sample-btn" type="button">
+              <i class="sw-dot" style="background:#2e2d2a"></i>
+              <span>印章拍照 · 不均光扫描</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 实时视图容器 -->
+      <div id="viewport" class="viewport hidden">
+        <!-- 顶部画板信息轻标签 -->
+        <div id="artMetaBar" class="art-meta-bar">
+          <span id="artMetaName" class="meta-name"></span>
+          <span id="artMetaDim" class="meta-dim"></span>
+          <span id="artMetaBadge" class="meta-badge"></span>
+          <span id="stalePill" class="stale-pill hidden" title="按 F5 或点击重新描摹更新结果">待重描 · F5</span>
+          <span id="tracingPill" class="tracing-pill hidden"><i class="spin"></i>描摹中…</span>
+        </div>
+
+        <!-- 框选模式提示条（仅在框选取色/框选描摹范围时显示） -->
+        <div id="roiModeBar" class="node-sub-bar hidden">
+          <span id="roiModeHint">在画布上拖动框选区域</span>
+          <button id="btnCancelRoiMode" class="key sm nsub-btn" type="button">完成 (Esc)</button>
+        </div>
+
+        <!-- 节点检查子选项条（仅在节点模式显示） -->
+        <div id="nodeSubBar" class="node-sub-bar hidden">
+          <button id="togHandles" class="key sm nsub-btn on" type="button">
+            <i class="dot" style="background:var(--amber)"></i><span>手柄</span>
+          </button>
+          <button id="togDimFill" class="key sm nsub-btn on" type="button">
+            <span>半透明填充</span>
+          </button>
+          <span class="nsub-legend"><b style="color:var(--green)">■</b> 角点</span>
+          <span class="nsub-legend"><b style="color:var(--amber)">●</b> 平滑</span>
+          <span id="nodeTruncHint" class="nsub-hint hidden"></span>
+        </div>
+
+        <!-- 独显颜色提示条 -->
+        <div id="soloBar" class="solo-bar hidden">
+          <i id="soloSwatch" class="solo-sw"></i>
+          <span>正在独显：<b id="soloLabel"></b></span>
+          <button id="btnExitSolo" class="key sm" type="button">退出独显</button>
+        </div>
+
+        <!-- 变换画板 -->
+        <div id="artboardTransform" class="artboard-transform">
+          <div id="artboard" class="artboard bg-checker">
+            <!-- 原图层 -->
+            <div id="layerOrig" class="ab-layer">
+              <img id="origImg" alt="原图" draggable="false" />
+            </div>
+            <!-- 矢量层 -->
+            <div id="layerVec" class="ab-layer">
+              <svg id="vecSvg" xmlns="http://www.w3.org/2000/svg"></svg>
+            </div>
+            <!-- 节点与贝塞尔手柄叠加层 -->
+            <div id="layerNodes" class="ab-layer hidden">
+              <svg id="nodeSvg" xmlns="http://www.w3.org/2000/svg"></svg>
+            </div>
+            <!-- 品牌色板：框选取色 / 框选描摹范围叠加层（归一化原图坐标） -->
+            <div id="roiLayer" class="roi-layer">
+              <div id="roiTargetBox" class="roi-box target hidden"><span>描摹范围</span></div>
+              <div id="roiSampleBox" class="roi-box sample hidden"><span>取色框</span></div>
+            </div>
+            <!-- A/B 卷帘角标 -->
+            <div id="badgeOrig" class="split-badge orig">原图</div>
+            <div id="badgeVec" class="split-badge vec">矢量</div>
+            <!-- A/B 卷帘分割线与 PBT 键帽滑柄 -->
+            <div id="splitLine" class="split-line">
+              <div id="splitHandle" class="split-handle" title="左右拖动对比 (按住 X 临时看原图)">
+                <div class="arrows">‹ ›</div>
+                <div class="grip"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 并排双栏同步对比容器（视图 6：拖任一侧同步锁定同一原图坐标） -->
+        <div id="sideCompare" class="side-compare hidden">
+          <div id="sidePaneLeft" class="side-pane" data-side="left">
+            <span class="side-tag orig">原图</span>
+            <div id="sideTfLeft" class="artboard-transform">
+              <div id="sideBoardLeft" class="artboard bg-checker">
+                <img id="sideOrigImg" alt="原图" draggable="false" />
+                <div id="sideRoiLayer" class="roi-layer">
+                  <div id="sideRoiTarget" class="roi-box target hidden"><span>描摹范围</span></div>
+                  <div id="sideRoiSample" class="roi-box sample hidden"><span>取色框</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div id="sidePaneRight" class="side-pane" data-side="right">
+            <span class="side-tag vec">矢量结果</span>
+            <div id="sideTfRight" class="artboard-transform">
+              <div id="sideBoardRight" class="artboard bg-checker">
+                <svg id="sideVecSvg" xmlns="http://www.w3.org/2000/svg"></svg>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 左下角键帽回显 HUD -->
+        <div id="keyHud" class="key-hud">
+          <span class="hk" id="hudKey">A</span>
+          <span class="ar">→</span>
+          <span id="hudText">卷帘对比</span>
+          <span class="dot">·</span>
+          <span class="hk">X</span>
+          <span class="ar">→</span>
+          <span>按住看原图</span>
+          <span class="dot">·</span>
+          <span class="hk">SPACE</span>
+          <span class="ar">→</span>
+          <span>抓手</span>
+        </div>
+      </div>
+
+      <!-- 拖拽文件遮罩 -->
+      <div id="dropOverlay" class="drop-overlay hidden">
+        <div class="drop-ring">
+          <strong>松手即可导入描摹</strong>
+          <span>支持单张或多张批量拖入</span>
+        </div>
+      </div>
+
+      <!-- 可折叠底部文件/批量队列胶片条（替代顶部标签栏，单图也可切/加/关） -->
+      <div id="batchDock" class="batch-dock hidden">
+        <div class="dock-head">
+          <b>已开文件</b>
+          <small id="dockSummary">0 / 0</small>
+        </div>
+        <button id="btnDockAdd" class="key sm dock-add-btn" title="追加打开图片 (⌘O)" type="button">+</button>
+        <button id="btnBatchPrev" class="key sm dock-scroll-btn" title="向左滚动" type="button">‹</button>
+        <div id="batchList" class="batch-list"></div>
+        <button id="btnBatchNext" class="key sm dock-scroll-btn" title="向右滚动" type="button">›</button>
+        <div id="batchMultiActions" class="dock-actions">
+          <button id="btnApplyAll" class="key sm dock-btn" type="button" title="把当前参数复制到队列所有图片并重新描摹">套用参数到全部</button>
+          <button id="btnExportBatchDock" class="key green dock-btn" type="button">批量导出</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- 4B. 自由拼图中央画布舞台 -->
+    <main id="collageStage" class="canvas-stage only-collage">
+      <div id="colViewport" class="viewport col-viewport">
+        <!-- 顶部画板信息轻标签 -->
+        <div id="colMetaBar" class="art-meta-bar">
+          <span id="colMetaName" class="meta-name">网格拼图画布</span>
+          <span id="colMetaDim" class="meta-dim">1200 × 900 px</span>
+          <span id="colMetaCount" class="meta-badge">0 / 2 格</span>
+        </div>
+
+        <!-- 变换容器 -->
+        <div id="colTransform" class="artboard-transform">
+          <div id="colBoard" class="artboard col-board is-transparent">
+            <div id="colGridLayer" class="col-grid-layer only-col-grid"></div>
+            <div id="colItemsLayer" class="col-items-layer only-col-free"></div>
+            <!-- 空画布提示（仅自由拼图模式） -->
+            <div id="colBoardEmpty" class="col-board-empty only-col-free">
+              <div class="drop-icon key">
+                <svg viewBox="0 0 24 24">
+                  <rect x="3" y="3" width="8" height="8" rx="1.5"/>
+                  <rect x="13" y="3" width="8" height="8" rx="1.5"/>
+                  <rect x="3" y="13" width="8" height="8" rx="1.5"/>
+                  <path d="M17 14v6M14 17h6"/>
+                </svg>
+              </div>
+              <strong>从微信 / QQ / 浏览器 / 访达直接拖入或 <span class="kbd">⌘V</span> 粘贴</strong>
+              <span>支持自由拖动 · 磁吸对齐 · 图层先后调节 · 点击下方素材放入</span>
+              <div class="col-empty-btns">
+                <button id="colBtnEmptyAdd" class="key green sm" type="button">选择图片添加</button>
+                <button id="colBtnImportAllTrace" class="key sm hidden" type="button">一键引入描摹队列</button>
+              </div>
+            </div>
+          </div>
+          <!-- 选中控制框 & 磁吸/分格参考线（自由拼图与网格自由缩放共用） -->
+          <div id="colGuidesLayer" class="col-guides-layer"></div>
+          <div id="colSelectionLayer" class="col-selection-layer"></div>
+        </div>
+
+        <!-- 网格拼图快捷加格边条按钮 -->
+        <button id="colBtnAddRight" class="key sm col-edge-add right only-col-grid" type="button" title="在画布右侧新增一整列格子">+ 向右加格</button>
+        <button id="colBtnAddBottom" class="key sm col-edge-add bottom only-col-grid" type="button" title="在画布底部新增一整行格子">+ 向下加格</button>
+
+        <!-- 框选矩形 -->
+        <div id="colMarquee" class="col-marquee hidden"></div>
+
+        <!-- 左下角可点击精简快捷键提示条 -->
+        <div id="colKeyHudFree" class="key-hud interactive only-col-free" aria-label="对齐快捷键">
+          <span class="hk">SHIFT</span><span>多选</span>
+          <span class="dot">·</span>
+          <button class="hk-btn" data-hud-align="left" type="button" title="左对齐 (L)"><span class="hk">L</span>左</button>
+          <button class="hk-btn" data-hud-align="centerX" type="button" title="水平居中 (C)"><span class="hk">C</span>中</button>
+          <button class="hk-btn" data-hud-align="right" type="button" title="右对齐 (R)"><span class="hk">R</span>右</button>
+          <button class="hk-btn" data-hud-align="top" type="button" title="顶对齐 (T)"><span class="hk">T</span>顶</button>
+          <button class="hk-btn" data-hud-align="centerY" type="button" title="垂直居中 (E)"><span class="hk">E</span>垂中</button>
+          <button class="hk-btn" data-hud-align="bottom" type="button" title="底对齐 (B)"><span class="hk">B</span>底</button>
+        </div>
+        <div id="colKeyHudGrid" class="key-hud interactive only-col-grid" aria-label="网格快捷键">
+          <span class="hk">拖边</span><span>调格</span>
+          <span class="dot">·</span>
+          <span class="hk">滚轮</span><span>缩放</span>
+          <span class="dot">·</span>
+          <span class="hk">ALT+拖</span><span>换格</span>
+          <span class="dot">·</span>
+          <button id="colHudDelCell" class="hk-btn" type="button" title="清空当前格 / 再按删除空格 (Delete)"><span class="hk">DEL</span>清空/删格</button>
+        </div>
+      </div>
+
+      <!-- 拖拽文件遮罩 -->
+      <div id="colDropOverlay" class="drop-overlay hidden">
+        <div class="drop-ring">
+          <strong>松手添加到自由拼图画布</strong>
+          <span>支持 PNG / JPG / WebP / SVG 混排</span>
+        </div>
+      </div>
+
+      <!-- 底部素材托盘（同步列出「描摹工作台」已开图片，支持以原图或真矢量 SVG 放入） -->
+      <div id="colTrayDock" class="batch-dock">
+        <div class="dock-head">
+          <b>拼图素材</b>
+          <small id="colTraySummary">点卡片放入</small>
+        </div>
+        <button id="colBtnTrayAdd" class="key sm dock-add-btn" title="导入本地图片或 SVG 到拼图" type="button">+</button>
+        <button id="colTrayPrev" class="key sm dock-scroll-btn" title="向左滚动素材" type="button">‹</button>
+        <div id="colTrayList" class="batch-list col-tray-thumbs"></div>
+        <button id="colTrayNext" class="key sm dock-scroll-btn" title="向右滚动素材" type="button">›</button>
+        <div class="dock-actions">
+          <button id="colBtnClearBoard" class="key sm dock-btn" type="button" title="清空当前拼图画布">清空画布</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- 5A. 描摹右侧工业键帽检查器 -->
+    <aside class="inspector only-trace">
+      <div class="seg" role="tablist">
+        <div id="segPill" class="pill"></div>
+        <button class="seg-tab on" data-tab="trace" type="button">描摹</button>
+        <button class="seg-tab" data-tab="palette" type="button">
+          色板 <b id="paletteCountBadge" class="badge">0</b>
+        </button>
+        <button class="seg-tab" data-tab="export" type="button">导出</button>
+      </div>
+
+      <!-- Tab 1: 描摹参数 -->
+      <div id="paneTrace" class="panel-body">
+        <section class="card">
+          <div class="card-h">
+            <span>场景预设</span>
+            <div class="preset-head-acts">
+              <button id="btnSetDefaultPreset" class="mini-link-btn" type="button" title="将当前预设设为新图启动默认">☆ 设默认</button>
+              <button id="btnSavePresetToggle" class="mini-link-btn" type="button" title="保存当前参数为自定义预设">+ 保存</button>
+            </div>
+          </div>
+          <div class="card-b">
+            <div id="savePresetBar" class="save-preset-bar hidden">
+              <input id="inpPresetName" class="hex-input" type="text" placeholder="输入预设名称…" maxlength="20" />
+              <button id="btnSavePresetConfirm" class="key sm green" type="button">保存</button>
+              <button id="btnSavePresetCancel" class="key sm" type="button">取消</button>
+            </div>
+            <div id="presetGrid" class="preset-grid c4"></div>
+            <div id="customPresetRow" class="custom-preset-row hidden"></div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-h">
+            <span>描摹引擎</span>
+            <span class="meta">VTRACER 1.0</span>
+          </div>
+          <div class="card-b">
+            <div>
+              <div class="ctrl-label"><span>区域分割</span><small>clustering</small></div>
+              <div id="grpClustering" class="kgroup c3">
+                <button class="key sm kbtn" data-val="color-cluster" type="button"><i class="mini-led"></i>颜色聚类</button>
+                <button class="key sm kbtn on" data-val="watershed" type="button"><i class="mini-led"></i>分水岭</button>
+                <button class="key sm kbtn" data-val="bw" type="button"><i class="mini-led"></i>黑白二值</button>
+              </div>
+            </div>
+            <div id="rowHierarchical">
+              <div class="ctrl-label"><span>合成方式</span><small>hierarchical</small></div>
+              <div id="grpHierarchical" class="kgroup c2">
+                <button class="key sm kbtn" data-val="stacked" type="button"><i class="mini-led"></i>叠层 Stacked</button>
+                <button class="key sm kbtn on" data-val="cutout" type="button"><i class="mini-led"></i>无缝 Cutout</button>
+              </div>
+            </div>
+            <div>
+              <div class="ctrl-label"><span>曲线拟合</span><small>mode</small></div>
+              <div id="grpMode" class="kgroup c3">
+                <button class="key sm kbtn" data-val="pixel" type="button"><i class="mini-led"></i>像素</button>
+                <button class="key sm kbtn" data-val="polygon" type="button"><i class="mini-led"></i>折线</button>
+                <button class="key sm kbtn on" data-val="spline" type="button"><i class="mini-led"></i>样条</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-h">
+            <span>核心精调</span>
+            <span class="meta" id="detailModeHint">分水岭 · 样条</span>
+          </div>
+          <div class="card-b">
+            <!-- 曲线简化（像素模式隐藏） -->
+            <div id="ctrlSimplify" class="slider-block">
+              <div class="slider-top">
+                <b>曲线简化 <span class="en">simplify</span></b>
+                <span id="valSimplify" class="val-chip">1.5 px</span>
+              </div>
+              <input id="inpSimplify" class="ts-range green" type="range" min="0" max="4" step="0.1" value="1.5" />
+              <div class="slider-hint">
+                <span>0 关闭</span>
+                <span>越大约顺滑 · 节点更少</span>
+              </div>
+            </div>
+
+            <!-- 分水岭细节 -->
+            <div id="ctrlWatershed" class="slider-block">
+              <div class="slider-top">
+                <b>分水岭细节 <span class="en">detail</span></b>
+                <span id="valWatershed" class="val-plain">148</span>
+              </div>
+              <input id="inpWatershed" class="ts-range" type="range" min="24" max="320" step="2" value="148" />
+            </div>
+
+            <!-- 颜色聚类：色彩精度 & 色层差 -->
+            <div id="ctrlColorPrecision" class="slider-block hidden">
+              <div class="slider-top">
+                <b>色彩精度 <span class="en">bits</span></b>
+                <span id="valColorPrecision" class="val-plain">6</span>
+              </div>
+              <input id="inpColorPrecision" class="ts-range" type="range" min="1" max="8" step="1" value="6" />
+            </div>
+            <div id="ctrlGradientStep" class="slider-block hidden">
+              <div class="slider-top">
+                <b>色层步进 <span class="en">gradient</span></b>
+                <span id="valGradientStep" class="val-plain">18</span>
+              </div>
+              <input id="inpGradientStep" class="ts-range" type="range" min="0" max="128" step="1" value="18" />
+            </div>
+
+            <!-- 0.3.5 渐变取轮廓灵敏度（仅渐变模式显示） -->
+            <div id="ctrlGradientBias" class="slider-block hidden">
+              <div class="slider-top">
+                <b>轮廓灵敏度 <span class="en">mask</span></b>
+                <span id="valGradientBias" class="val-plain">自动</span>
+              </div>
+              <input id="inpGradientBias" class="ts-range green" type="range" min="-18" max="24" step="1" value="0" />
+              <div class="slider-hint">
+                <span>保留更淡亮部</span>
+                <span>去浅底杂纹</span>
+              </div>
+            </div>
+
+            <!-- 0.3.5 品牌色板 · 智能主色 + 框选（仅品牌色板开启时显示） -->
+            <div id="ctrlBrandBox" class="brand-box hidden">
+              <div class="inline-row">
+                <div>
+                  <strong>智能主色</strong>
+                  <span class="sub">7 色相家族加权 · 底色另计</span>
+                </div>
+                <div class="key sm stepper">
+                  <span id="valBrandCount" class="v">6</span>
+                  <span class="unit">色</span>
+                  <span class="ud">
+                    <button id="btnBrandUp" type="button" aria-label="增加主色">▲</button>
+                    <button id="btnBrandDown" type="button" aria-label="减少主色">▼</button>
+                  </span>
+                </div>
+              </div>
+              <div class="kgroup c3">
+                <button id="btnDrawSampleBox" class="key sm kbtn" type="button" title="在原图上框选代表性色块进行取色">框选取色</button>
+                <button id="btnDrawTargetBox" class="key sm kbtn" type="button" title="框选只描摹的标志范围（保留原画布坐标）">框选范围</button>
+                <button id="btnClearBoxes" class="key sm kbtn" type="button" title="清除取色框与范围框">清除框</button>
+              </div>
+              <div id="rowClearEdge" class="inline-row hidden">
+                <span>清理贴框杂物（保留主体）</span>
+                <button id="togClearEdge" class="toggle sm off" type="button" role="switch" aria-checked="false"></button>
+              </div>
+              <div id="brandSwatchesRow" class="mini-palette hidden"></div>
+            </div>
+
+            <!-- 黑白模式：自适应开关 + 阈值 / 灵敏度 -->
+            <div id="ctrlBwAdaptive" class="inline-row hidden">
+              <div>
+                <strong>自适应阈值</strong>
+                <span class="sub">Bradley–Roth · 适合拍照与阴影扫描件</span>
+              </div>
+              <button id="togAdaptive" class="toggle off" type="button" role="switch" aria-checked="false"></button>
+            </div>
+            <div id="ctrlThreshold" class="slider-block hidden">
+              <div class="slider-top">
+                <b>黑白阈值 <span class="en">threshold</span></b>
+                <span id="valThreshold" class="val-plain">128</span>
+              </div>
+              <input id="inpThreshold" class="ts-range" type="range" min="10" max="245" step="1" value="128" />
+            </div>
+            <div id="ctrlAdaptiveT" class="slider-block hidden">
+              <div class="slider-top">
+                <b>局部灵敏度 <span class="en">adaptive-t</span></b>
+                <span id="valAdaptiveT" class="val-plain">15%</span>
+              </div>
+              <input id="inpAdaptiveT" class="ts-range" type="range" min="2" max="40" step="1" value="15" />
+            </div>
+
+            <!-- 通用：过滤碎斑 -->
+            <div class="slider-block">
+              <div class="slider-top">
+                <b>过滤碎斑 <span class="en">speckle</span></b>
+                <span id="valSpeckle" class="val-plain">6 px</span>
+              </div>
+              <input id="inpSpeckle" class="ts-range" type="range" min="0" max="64" step="1" value="6" />
+            </div>
+
+            <!-- 自动限色（非黑白模式显示） -->
+            <div id="ctrlMaxColors">
+              <div class="card-divider"></div>
+              <div class="inline-row">
+                <div>
+                  <strong>自动限色</strong>
+                  <span class="sub">3×3 投票 · 抗锯齿不占色槽</span>
+                </div>
+                <div class="inline-right">
+                  <div class="key sm stepper" id="maxColorsStepper">
+                    <span id="valMaxColors" class="v">6</span>
+                    <span class="unit">色</span>
+                    <span class="ud">
+                      <button id="btnColorsUp" type="button" aria-label="增加颜色">▲</button>
+                      <button id="btnColorsDown" type="button" aria-label="减少颜色">▼</button>
+                    </span>
+                  </div>
+                  <button id="togMaxColors" class="toggle" type="button" role="switch" aria-checked="true"></button>
+                </div>
+              </div>
+              <div id="miniPaletteRow" class="mini-palette hidden" title="点击进入色板清理"></div>
+            </div>
+
+            <!-- 彩色防跑色 & 浅色阴影增强（彩色模式显示） -->
+            <div id="ctrlColorGuard" class="color-guard-rows hidden">
+              <div class="inline-row compact-row">
+                <div>
+                  <strong>抗锯齿防跑色</strong>
+                  <span class="sub">消除黑白灰边在限色时偏成浅粉/浅彩</span>
+                </div>
+                <button id="togDefringe" class="toggle sm" type="button" role="switch" aria-checked="true" title="消除黑白线稿抗锯齿灰边跑色"></button>
+              </div>
+              <div class="inline-row compact-row">
+                <div>
+                  <strong>浅色阴影增强</strong>
+                  <span class="sub">保住腮红、帽檐与衣褶等低对比浅影</span>
+                </div>
+                <button id="togPreserveShadows" class="toggle sm off" type="button" role="switch" aria-checked="false" title="用平坦区感知取色保护小面积浅色与阴影"></button>
+              </div>
+            </div>
+
+            <!-- 显眼常驻：移除背景开关（W 快捷键 · 绝不触发重描） -->
+            <div id="ctrlAutoBg" class="inline-row remove-bg-row">
+              <div>
+                <strong>移除背景 <span class="kbd-mini">W</span></strong>
+                <span id="autoBgSub" class="sub">已开启 · 透明底输出（不含白底框）</span>
+              </div>
+              <button id="togAutoBg" class="toggle" type="button" role="switch" aria-checked="true" title="开关移除背景 (W)"></button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 默认折叠的 0.3.5 图像大小调整（从冻结原图重采样） -->
+        <details class="fold-card" id="foldResize">
+          <summary>
+            <span class="fold-title">图像大小调整 <small>原图重采样</small></span>
+            <span id="resizeTag" class="fold-tag muted">原尺寸</span>
+          </summary>
+          <div class="fold-body">
+            <div class="dim-grid col-dim-grid">
+              <label class="dim-box"><span>W</span><input id="inpResizeW" type="number" min="16" max="4096" step="1" /></label>
+              <button id="btnResizeLock" class="lock-btn on" type="button" title="锁定原图比例">
+                <svg viewBox="0 0 24 24">
+                  <path d="M10 13a5 5 0 0 0 7.1 0l2.8-2.8a5 5 0 0 0-7.1-7.1L11.4 4.5"/>
+                  <path d="M14 11a5 5 0 0 0-7.1 0L4.1 13.8a5 5 0 0 0 7.1 7.1l1.4-1.4"/>
+                </svg>
+              </button>
+              <label class="dim-box"><span>H</span><input id="inpResizeH" type="number" min="16" max="4096" step="1" /></label>
+              <span class="unit-tag">px</span>
+            </div>
+            <div class="kgroup c4" id="grpResizeScale">
+              <button class="key sm mini-chip" data-rscale="0.5" type="button">0.5×</button>
+              <button class="key sm mini-chip" data-rscale="2" type="button">2×</button>
+              <button class="key sm mini-chip" data-rscale="3" type="button">3×</button>
+              <button class="key sm mini-chip" data-rscale="4" type="button">4×</button>
+            </div>
+            <div class="kgroup c3" id="grpResizeMode">
+              <button class="key sm kbtn on" data-val="auto" type="button">自动</button>
+              <button class="key sm kbtn" data-val="smooth" type="button">平滑插值</button>
+              <button class="key sm kbtn" data-val="pixel" type="button">最近邻</button>
+            </div>
+            <div class="pal-tools">
+              <button id="btnApplyResize" class="key sm green ptbtn" type="button" style="color:var(--green-ink)">应用尺寸</button>
+              <button id="btnRestoreOrigSize" class="key sm ptbtn" type="button">还原原图</button>
+            </div>
+            <div class="slider-hint"><span>上限 4096px · 1200 万像素 · 始终从原图重采样</span></div>
+          </div>
+        </details>
+
+        <!-- 默认折叠的轻量预处理 -->
+        <details class="fold-card" id="foldPreprocess">
+          <summary>
+            <span class="fold-title">预处理 <small>对比度 · 亮度</small></span>
+            <span id="preTag" class="fold-tag muted">默认</span>
+          </summary>
+          <div class="fold-body">
+            <div class="slider-block">
+              <div class="slider-top">
+                <b>对比度</b>
+                <span id="valContrast" class="val-plain">0</span>
+              </div>
+              <input id="inpContrast" class="ts-range" type="range" min="-40" max="60" step="2" value="0" />
+            </div>
+            <div class="slider-block">
+              <div class="slider-top">
+                <b>亮度</b>
+                <span id="valBrightness" class="val-plain">0</span>
+              </div>
+              <input id="inpBrightness" class="ts-range" type="range" min="-40" max="40" step="2" value="0" />
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- Tab 2: 色板与路径清理 -->
+      <div id="panePalette" class="panel-body hidden">
+        <section class="card">
+          <div class="card-h">
+            <span>颜色图层清理</span>
+            <span id="paletteMeta" class="meta">0 色</span>
+          </div>
+          <div class="card-b">
+            <div id="paletteEmpty" class="panel-empty">导入并描摹图片后，可在此改色、去底或隐藏杂色。</div>
+            <div id="paletteList" class="palette-list"></div>
+            <div id="paletteActions" class="pal-tools hidden">
+              <button id="btnAutoBgNow" class="key sm ptbtn" type="button">一键去白底</button>
+              <button id="btnRestoreColors" class="key sm ptbtn" type="button">恢复全部色块</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-h">
+            <span>碎斑二次清理</span>
+            <span id="deletedMeta" class="meta">已删 0 条</span>
+          </div>
+          <div class="card-b">
+            <div class="slider-block">
+              <div class="slider-top">
+                <b>面积阈值</b>
+                <span id="valTinyArea" class="val-plain">12 px²</span>
+              </div>
+              <input id="inpTinyArea" class="ts-range" type="range" min="2" max="120" step="2" value="12" />
+            </div>
+            <div class="pal-tools">
+              <button id="btnCleanTiny" class="key sm ptbtn" type="button">清理微小路径</button>
+              <button id="btnRestorePaths" class="key sm ptbtn" type="button">还原已删路径</button>
+            </div>
+          </div>
+        </section>
+
+        <details class="fold-card" id="foldFixedPalette">
+          <summary>
+            <span class="fold-title">固定色板吸附 <small>OKLab</small></span>
+            <span id="fixedPalTag" class="fold-tag muted">关闭</span>
+          </summary>
+          <div class="fold-body">
+            <div class="inline-row">
+              <span>启用自定义色板锁定</span>
+              <button id="togFixedPalette" class="toggle off" type="button" role="switch" aria-checked="false"></button>
+            </div>
+            <div id="fixedSwatches" class="oklab-row"></div>
+            <div class="hex-add-row">
+              <input id="inpHexColor" class="hex-input" type="text" placeholder="#2c9f78" maxlength="7" />
+              <button id="btnAddHex" class="key sm" type="button">添加</button>
+              <button id="btnLockCurrentPal" class="key sm" type="button" title="导入当前保留的颜色">吸取当前</button>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- Tab 3: 印前与高兼容导出 -->
+      <div id="paneExport" class="panel-body hidden">
+        <section class="card">
+          <div class="card-h">
+            <span>输出格式</span>
+            <span id="exportEstSize" class="meta">—</span>
+          </div>
+          <div class="card-b">
+            <div id="grpExportFmt" class="kgroup c4">
+              <button class="key sm kbtn on" data-val="grouped-svg" type="button"><i class="mini-led"></i>分组SVG</button>
+              <button class="key sm kbtn" data-val="pdf" type="button"><i class="mini-led"></i>PDF</button>
+              <button class="key sm kbtn" data-val="cdr-svg" type="button"><i class="mini-led"></i>平铺SVG</button>
+              <button class="key sm kbtn" data-val="png" type="button"><i class="mini-led"></i>PNG</button>
+            </div>
+            <p id="exportFmtDesc" class="fmt-desc">
+              同一种颜色严格合并为 <strong>1 个命名组合</strong>（<code>id="color-EA3D01"</code>），展开绝对 <code>M/L/C/Z</code> 路径；导入 CorelDRAW 解散最外层一次即可整组选中同色部件。
+            </p>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-h">
+            <span>输出物理尺寸</span>
+            <span id="exportRatioMeta" class="meta">300 DPI</span>
+          </div>
+          <div class="card-b">
+            <div class="dim-grid">
+              <label class="dim-box"><span>W</span><input id="inpExpW" type="number" step="0.1" min="1" value="84.0" /></label>
+              <button id="btnLockRatio" class="lock-btn on" type="button" title="锁定宽高比">
+                <svg viewBox="0 0 24 24">
+                  <path d="M10 13a5 5 0 0 0 7.1 0l2.8-2.8a5 5 0 0 0-7.1-7.1L11.4 4.5"/>
+                  <path d="M14 11a5 5 0 0 0-7.1 0L4.1 13.8a5 5 0 0 0 7.1 7.1l1.4-1.4"/>
+                </svg>
+              </button>
+              <label class="dim-box"><span>H</span><input id="inpExpH" type="number" step="0.1" min="1" value="79.0" /></label>
+              <select id="selExpUnit" class="key sm unit-sel" aria-label="尺寸单位">
+                <option value="mm" selected>mm</option>
+                <option value="cm">cm</option>
+                <option value="px">px</option>
+              </select>
+            </div>
+            <div class="dpi-presets">
+              <button class="key sm mini-chip" data-dpi="300" type="button">300 DPI</button>
+              <button class="key sm mini-chip" data-dpi="150" type="button">150 DPI</button>
+              <button class="key sm mini-chip" data-dpi="96" type="button">1:1 像素</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="cardSvgOpts" class="card">
+          <div class="card-h">
+            <span>SVG 选项</span>
+            <span class="meta">规范化</span>
+          </div>
+          <div class="card-b">
+            <div class="inline-row">
+              <span>自动补齐 <code>viewBox</code></span>
+              <button id="togViewBox" class="toggle" type="button" role="switch" aria-checked="true"></button>
+            </div>
+            <div id="rowGroupColor" class="inline-row hidden">
+              <span>按连续同色 <code>&lt;g&gt;</code> 分组</span>
+              <button id="togGroupColor" class="toggle" type="button" role="switch" aria-checked="true"></button>
+            </div>
+            <div id="rowCompoundColor" class="inline-row">
+              <div>
+                <strong>同色合并为复合路径</strong>
+                <span class="sub">开启后每色合为 1 条曲线（CDR 点选即全选）</span>
+              </div>
+              <button id="togCompoundColor" class="toggle off" type="button" role="switch" aria-checked="false"></button>
+            </div>
+            <div class="inline-row">
+              <span>坐标小数精度</span>
+              <div id="grpPrecision" class="kgroup c3" style="width:128px">
+                <button class="key sm kbtn" data-val="1" type="button">1</button>
+                <button class="key sm kbtn on" data-val="2" type="button">2</button>
+                <button class="key sm kbtn" data-val="3" type="button">3</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div id="batchExportCard" class="card hidden">
+          <div class="card-h">
+            <span>批量导出</span>
+            <span id="batchExpCount" class="meta">0 张</span>
+          </div>
+          <div class="card-b">
+            <button id="btnExportAllTab" class="key green full-btn" type="button">导出全部队列图片</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 底部固定操作栏 -->
+      <div class="panel-footer" id="footerTrace">
+        <label class="auto-flag" title="拖动滑块后自动防抖描摹">
+          <button id="togLive" class="toggle sm" type="button" role="switch" aria-checked="true"></button>
+          <span>实时</span>
+        </label>
+        <button id="btnRunTrace" class="key green run-btn" type="button" title="重新描摹 (F5 / Enter)" disabled>
+          <span>重新描摹</span>
+          <span class="ret">F5</span>
+        </button>
+        <button id="btnResetPreset" class="key sm reset-btn" title="恢复当前预设默认值" type="button">
+          <svg viewBox="0 0 24 24">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="panel-footer hidden" id="footerExport">
+        <button id="btnCopyBottom" class="key yellow" style="width:104px;height:34px;font-size:12px;font-weight:700" type="button" disabled>复制 SVG</button>
+        <button id="btnExportBottom" class="key red run-btn" type="button" disabled>
+          <span id="exportBottomLabel">导出分组 SVG</span>
+          <span class="ret">⌘S</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- 5B. 自由拼图右侧工业键帽检查器（2 段切换：排版 / 导出） -->
+    <aside class="inspector only-collage">
+      <div class="seg seg-2" role="tablist">
+        <div id="colSegPill" class="pill"></div>
+        <button class="seg-tab col-seg-tab on" data-col-tab="layout" type="button">排版</button>
+        <button class="seg-tab col-seg-tab" data-col-tab="export" type="button">导出拼图</button>
+      </div>
+
+      <!-- 拼图 Tab 1: 画布设置 + 网格拼图 / 自由拼图专属面板 -->
+      <div id="colPaneLayout" class="panel-body">
+        <section class="card">
+          <div class="card-h">
+            <span>画布设置</span>
+            <span id="colBoardMmMeta" class="meta">101.6 × 76.2 mm</span>
+          </div>
+          <div class="card-b">
+            <div id="colCanvasPresets" class="kgroup c4">
+              <button class="key sm kbtn on" data-cp="4:3" type="button">4:3</button>
+              <button class="key sm kbtn" data-cp="1:1" type="button">1:1</button>
+              <button class="key sm kbtn" data-cp="16:9" type="button">16:9</button>
+              <button class="key sm kbtn" data-cp="3:4" type="button">3:4</button>
+            </div>
+            <div class="dim-grid col-dim-grid">
+              <label class="dim-box"><span>W</span><input id="colInpBoardW" type="number" min="64" max="16384" step="10" value="1200" /></label>
+              <button id="colBtnSwapWH" class="lock-btn" type="button" title="互换宽高">⇄</button>
+              <label class="dim-box"><span>H</span><input id="colInpBoardH" type="number" min="64" max="16384" step="10" value="900" /></label>
+              <button id="colBtnApplySize" class="key sm col-apply-btn" type="button" title="应用画布像素尺寸">应用</button>
+            </div>
+            <div class="inline-row" style="margin-top:2px">
+              <span style="color:var(--ink-2)">画布底色</span>
+              <div id="colBgPicker" class="bg-swatches">
+                <button class="bg-dot checker on" data-cbg="transparent" title="透明背景" type="button"></button>
+                <button class="bg-dot" data-cbg="#ffffff" style="background:#ffffff" title="纯白" type="button"></button>
+                <button class="bg-dot" data-cbg="#f4f2ec" style="background:#f4f2ec" title="暖米白" type="button"></button>
+                <button class="bg-dot" data-cbg="#d9d6cf" style="background:#d9d6cf" title="浅灰" type="button"></button>
+                <button class="bg-dot" data-cbg="#242320" style="background:#242320" title="深炭" type="button"></button>
+                <label class="bg-dot custom-color-dot" title="自定义底色">
+                  <input id="colInpBgColor" type="color" value="#ffffff" />
+                </label>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===== 网格拼图专属面板 ===== -->
+        <div id="colGridCards" class="col-mode-cards only-col-grid">
+          <section class="card">
+            <div class="card-h">
+              <span>网格布局</span>
+              <span id="colGridCountMeta" class="meta">2 格</span>
+            </div>
+            <div class="card-b">
+              <div class="kgroup c2">
+                <button id="colGridLR" class="key sm kbtn on" type="button">左右拼</button>
+                <button id="colGridTB" class="key sm kbtn" type="button">上下拼</button>
+              </div>
+              <div class="col-sub-lbl">拆分当前格</div>
+              <div class="kgroup c2">
+                <button id="colGridSplitLR" class="key sm kbtn" type="button">拆成左右</button>
+                <button id="colGridSplitTB" class="key sm kbtn" type="button">拆成上下</button>
+              </div>
+              <div class="col-sub-row">
+                <span id="colCellLabel" class="col-sub-lbl" style="margin:0">第 1 格 · 空</span>
+                <button id="colGridRemoveCell" class="mini-link-btn hidden" type="button" title="移除当前格子">删格</button>
+              </div>
+              <div class="kgroup c2">
+                <button id="colCellFreeZoom" class="key sm kbtn" type="button" title="开启 8 向控制手柄，可自由独立拉伸宽/高与移动">自由缩放</button>
+                <button id="colCellClear" class="key sm kbtn" type="button" title="清空当前格内的图片 (Delete)">清空当前格</button>
+              </div>
+              <div id="colCellFitGrp" class="kgroup c4">
+                <button class="key sm kbtn on" data-gfit="contain" type="button" title="完整显示整张图，保持原比例">完整显示</button>
+                <button class="key sm kbtn" data-gfit="fitW" type="button" title="等比贴合格子宽度">适合宽度</button>
+                <button class="key sm kbtn" data-gfit="fitH" type="button" title="等比贴合格子高度">适合高度</button>
+                <button class="key sm kbtn" data-gfit="stretch" type="button" title="把整张图全部拉伸填满格子（允许变形不裁切）">填满格子</button>
+              </div>
+              <div id="colCellZoomRow" class="slider-block hidden">
+                <div class="slider-top">
+                  <b>格内缩放</b>
+                  <span id="colCellZoomVal" class="val-plain">100%</span>
+                </div>
+                <input id="colCellZoom" class="ts-range green" type="range" min="25" max="400" step="5" value="100" />
+              </div>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-h">
+              <span>拼图模板</span>
+              <span id="colTplMeta" class="meta">3 格 · 9 套</span>
+            </div>
+            <div class="card-b">
+              <div id="colTplTabs" class="kgroup c4 col-tpl-tabs">
+                <button class="key sm kbtn on" data-tcount="3" type="button">3 格</button>
+                <button class="key sm kbtn" data-tcount="4" type="button">4 格</button>
+                <button class="key sm kbtn" data-tcount="5" type="button">5 格</button>
+                <button class="key sm kbtn" data-tcount="6" type="button">6 格</button>
+                <button class="key sm kbtn" data-tcount="7" type="button">7 格</button>
+                <button class="key sm kbtn" data-tcount="8" type="button">8 格</button>
+                <button class="key sm kbtn" data-tcount="9" type="button">9 格</button>
+                <button class="key sm kbtn" data-tcount="10" type="button">10 格</button>
+              </div>
+              <div id="colTplGrid" class="col-tpl-grid"></div>
+            </div>
+          </section>
+        </div>
+
+        <!-- ===== 自由拼图专属面板（含图片图层先后调节） ===== -->
+        <div id="colFreeCards" class="col-mode-cards only-col-free">
+          <section class="card">
+            <div class="card-h">
+              <span>图片图层</span>
+              <span id="colLayerCount" class="meta">0 层</span>
+            </div>
+            <div class="card-b">
+              <div id="colLayerList" class="col-layer-list"></div>
+              <div class="kgroup c4">
+                <button id="colBtnZTop" class="key sm kbtn" type="button" title="移到最顶层">置顶</button>
+                <button id="colBtnZUp" class="key sm kbtn" type="button" title="上移一层">上一层</button>
+                <button id="colBtnZDown" class="key sm kbtn" type="button" title="下移一层">下一层</button>
+                <button id="colBtnZBot" class="key sm kbtn" type="button" title="移到最底层">置底</button>
+              </div>
+              <div class="kgroup c2">
+                <button id="colBtnRotL90" class="key sm kbtn" type="button" title="逆时针旋转 90°">左转 90°</button>
+                <button id="colBtnRotR90" class="key sm kbtn" type="button" title="顺时针旋转 90°">右转 90°</button>
+              </div>
+              <button id="colBtnRemoveSel" class="key sm kbtn full-btn col-rm-btn" type="button" disabled>移除选中图片</button>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-h">
+              <span>选中调整</span>
+              <span id="colSelMeta" class="meta">未选中</span>
+            </div>
+            <div id="colSelEmpty" class="card-b">
+              <div class="panel-empty" style="padding:8px 4px">点击画布或上方图层即可调整旋转、透明度与翻转；拖动图层行可调前后顺序。</div>
+            </div>
+            <div id="colSelBody" class="card-b hidden">
+              <div class="slider-block">
+                <div class="slider-top">
+                  <b>旋转角度</b>
+                  <span id="colSelRotVal" class="val-plain">0°</span>
+                </div>
+                <input id="colSelRot" class="ts-range" type="range" min="-180" max="180" step="1" value="0" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-top">
+                  <b>不透明度</b>
+                  <span id="colSelOpVal" class="val-plain">100%</span>
+                </div>
+                <input id="colSelOp" class="ts-range" type="range" min="10" max="100" step="1" value="100" />
+              </div>
+              <div class="kgroup c4">
+                <button id="colBtnFlipH" class="key sm kbtn" type="button" title="水平翻转">水平翻</button>
+                <button id="colBtnFlipV" class="key sm kbtn" type="button" title="垂直翻转">垂直翻</button>
+                <button id="colBtnRot90" class="key sm kbtn" type="button" title="顺时针转 90°">转 90°</button>
+                <button id="colBtnFillBoard" class="key sm kbtn" type="button" title="等比铺满画布">铺满</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-h">
+              <span>拼贴样式</span>
+              <span class="meta">全局</span>
+            </div>
+            <div class="card-b">
+              <div class="slider-block">
+                <div class="slider-top">
+                  <b>圆角 <span class="en">radius</span></b>
+                  <span id="colValRadius" class="val-plain">0%</span>
+                </div>
+                <input id="colInpRadius" class="ts-range" type="range" min="0" max="50" step="1" value="0" />
+              </div>
+              <div class="inline-row">
+                <div>
+                  <strong>柔和投影</strong>
+                  <span class="sub">为全部图片添加立体阴影</span>
+                </div>
+                <button id="colTogShadow" class="toggle off" type="button" role="switch" aria-checked="false" title="为所有图层添加立体阴影"></button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- 拼图 Tab 2: 导出 -->
+      <div id="colPaneExport" class="panel-body hidden">
+        <section class="card">
+          <div class="card-h">
+            <span>导出格式</span>
+            <span id="colExpDimMeta" class="meta">2000 × 2000 px</span>
+          </div>
+          <div class="card-b">
+            <div id="colGrpExpFmt" class="kgroup c3">
+              <button class="key sm kbtn on" data-val="png" type="button"><i class="mini-led"></i>PNG</button>
+              <button class="key sm kbtn" data-val="jpg" type="button"><i class="mini-led"></i>JPG</button>
+              <button class="key sm kbtn" data-val="svg" type="button"><i class="mini-led"></i>SVG</button>
+            </div>
+            <p id="colExpFmtDesc" class="fmt-desc">
+              无损 PNG，完整保留透明背景、圆角与柔和投影。
+            </p>
+          </div>
+        </section>
+
+        <section class="card" id="colCardScale">
+          <div class="card-h">
+            <span>分辨率倍率</span>
+            <span id="colExpMmMeta" class="meta">300 DPI</span>
+          </div>
+          <div class="card-b">
+            <div id="colGrpExpScale" class="kgroup c3">
+              <button class="key sm kbtn on" data-val="1" type="button"><i class="mini-led"></i>1× 原尺寸</button>
+              <button class="key sm kbtn" data-val="2" type="button"><i class="mini-led"></i>2× 高清</button>
+              <button class="key sm kbtn" data-val="0.5" type="button"><i class="mini-led"></i>0.5× 轻量</button>
+            </div>
+            <div id="colRowJpgQ" class="slider-block hidden">
+              <div class="slider-top">
+                <b>JPG 画质</b>
+                <span id="colValJpgQ" class="val-plain">92%</span>
+              </div>
+              <input id="colInpJpgQ" class="ts-range" type="range" min="60" max="100" step="2" value="92" />
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-h">
+            <span>工作台联动</span>
+            <span class="meta">TRACE</span>
+          </div>
+          <div class="card-b">
+            <p class="fmt-desc">把拼好的整张图直接送进「描摹工作台」，一键转为矢量 SVG。</p>
+            <button id="colBtnSendTraceTab" class="key green full-btn" type="button" disabled>合成并送入描摹工作台 →</button>
+          </div>
+        </section>
+      </div>
+
+      <div class="panel-footer">
+        <button id="colBtnCopyImg" class="key yellow" style="width:104px;height:34px;font-size:12px;font-weight:700" type="button" disabled>复制拼图</button>
+        <button id="colBtnExportBottom" class="key red run-btn" type="button" disabled>
+          <span id="colExpBottomLabel">导出 PNG</span>
+          <span class="ret">⌘S</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- 6. 底部状态栏 -->
+    <footer class="status">
+      <span id="statusDoc" class="mono only-trace">未载入图片</span>
+      <span class="dot-sep only-trace">·</span>
+      <span id="statusColors" class="only-trace">拖入或按 ⌘V 粘贴开始</span>
+
+      <span id="colStatusInfo" class="mono only-collage">2000 × 2000 px</span>
+      <span class="dot-sep only-collage">·</span>
+      <span id="colStatusHint" class="only-collage">0 个图层 · 拖入图片或点下方素材开始拼图</span>
+
+      <div class="spacer"></div>
+      <div class="gr grille"></div>
+      <span id="statusEngine" class="mono only-trace">VTRACER 1.0</span>
+      <span id="statusCompat" class="compat only-trace">CDR 兼容 SVG</span>
+      <span id="statusZoom" class="mono only-trace">100%</span>
+
+      <span class="compat only-collage" id="colStatusFmt">自由拼图 · PNG</span>
+      <span id="colStatusZoom" class="mono only-collage">100%</span>
+    </footer>
+  </div>
+
+  <!-- 全局底部轻提示 Toast（双工作台共用） -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite">
+    <span class="ok" id="toastIcon">✓</span>
+    <div class="tcopy">
+      <b id="toastTitle">已完成</b>
+      <small id="toastSub"></small>
+    </div>
+    <button id="toastUndo" class="toast-undo hidden" type="button">撤销 ⌘Z</button>
+  </div>
+
+  <!-- 浏览器端文件选择器（macOS 原生壳会优先弹出 NSOpenPanel） -->
+  <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/tiff,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.ico,.tga" multiple hidden />
+  <input id="colFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/tiff,image/svg+xml,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.svg" multiple hidden />
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
