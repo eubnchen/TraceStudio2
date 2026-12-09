@@ -390,8 +390,239 @@ export function getColorLabel(hex) {
   return '品红';
 }
 
-// 解析 VTracer 输出的 SVG 字符串，返回结构化文档模型（支持浅底 / 深黑底 / 品牌色 carrier 识别）
-export function parseTracedSvg(svgText, fallbackW = 512, fallbackH = 512, { carrierHint = null } = {}) {
+// 拆分子路径为 { start, items, closed }
+function splitSegSubpaths(segs) {
+  const subpaths = [];
+  let cur = null;
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i];
+    if (s.t === 'M') {
+      cur = { start: { x: s.x, y: s.y }, items: [], closed: false };
+      subpaths.push(cur);
+    } else if (s.t === 'Z') {
+      if (cur) cur.closed = true;
+    } else if (cur && (s.t === 'L' || s.t === 'C')) {
+      cur.items.push(s);
+    }
+  }
+  return subpaths;
+}
+
+// 过滤 VTracer 叠层模式偶发的 1~2px 极细长边缘幽灵条（基于水力壁厚 2*面积/周长 与伸长率，不误伤小字正常笔画）
+export function stripStackedHairlineSubpaths(segs, maxThickness = 1.35, minElongation = 11) {
+  const subpaths = splitSegSubpaths(segs);
+  const kept = [];
+  for (const sp of subpaths) {
+    if (sp.items.length === 0) continue;
+    if (!sp.closed) {
+      kept.push(sp);
+      continue;
+    }
+    let area2 = 0;
+    let perim = 0;
+    let px = sp.start.x, py = sp.start.y;
+    for (const s of sp.items) {
+      if (s.t === 'L') {
+        area2 += px * s.y - s.x * py;
+        perim += Math.hypot(s.x - px, s.y - py);
+        px = s.x; py = s.y;
+      } else if (s.t === 'C') {
+        let bx0 = px, by0 = py;
+        for (let st = 1; st <= 4; st++) {
+          const t = st / 4, mt = 1 - t;
+          const bx = mt * mt * mt * px + 3 * mt * mt * t * s.x1 + 3 * mt * t * t * s.x2 + t * t * t * s.x;
+          const by = mt * mt * mt * py + 3 * mt * mt * t * s.y1 + 3 * mt * t * t * s.y2 + t * t * t * s.y;
+          area2 += bx0 * by - bx * by0;
+          perim += Math.hypot(bx - bx0, by - by0);
+          bx0 = bx; by0 = by;
+        }
+        px = s.x; py = s.y;
+      }
+    }
+    const closeLen = Math.hypot(sp.start.x - px, sp.start.y - py);
+    if (closeLen > 1e-3) {
+      area2 += px * sp.start.y - sp.start.x * py;
+      perim += closeLen;
+    }
+    const absArea = Math.abs(area2) * 0.5;
+    if (perim < 1e-2 || absArea < 0.25) continue;
+    const thickness = (2 * absArea) / perim;
+    const elongation = perim / Math.sqrt(Math.max(0.25, absArea));
+    if (thickness < maxThickness && elongation > minElongation) continue;
+    kept.push(sp);
+  }
+  const out = [];
+  for (const sp of kept) {
+    out.push({ t: 'M', x: sp.start.x, y: sp.start.y });
+    for (const s of sp.items) out.push({ ...s });
+    if (sp.closed) out.push({ t: 'Z' });
+  }
+  return out;
+}
+
+// 直线/斜线规整：把沿斜线/横竖边轻微左右波动的连续样条链合并为单条笔直 L 线段，
+// 保留原端点（无缝 cutout 模式绝不裂白缝），并通过单侧拱高守卫完整保护 C/O/S/D 等真实弧线。
+export function straightenNearLinearChains(segs, tol = 1.15) {
+  if (!segs || segs.length === 0) return [];
+  const subpaths = splitSegSubpaths(segs);
+  const result = [];
+
+  for (const sp of subpaths) {
+    if (sp.items.length === 0) continue;
+    const rawEdges = [];
+    let px = sp.start.x, py = sp.start.y;
+    for (const s of sp.items) {
+      const len = Math.hypot(s.x - px, s.y - py);
+      if (s.t === 'L') {
+        if (len > 1e-3) rawEdges.push({ t: 'L', x0: px, y0: py, x: s.x, y: s.y });
+      } else if (s.t === 'C') {
+        const cLen = Math.hypot(s.x1 - px, s.y1 - py) + Math.hypot(s.x2 - s.x1, s.y2 - s.y1) + Math.hypot(s.x - s.x2, s.y - s.y2);
+        if (cLen > 1e-3) rawEdges.push({ t: 'C', x0: px, y0: py, x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, x: s.x, y: s.y });
+      }
+      px = s.x; py = s.y;
+    }
+    if (sp.closed && Math.hypot(sp.start.x - px, sp.start.y - py) > 1e-3) {
+      rawEdges.push({ t: 'L', x0: px, y0: py, x: sp.start.x, y: sp.start.y });
+    }
+    const n = rawEdges.length;
+    if (n === 0) continue;
+
+    const tangentOut = (e) => {
+      const dx = e.t === 'C' && Math.hypot(e.x1 - e.x0, e.y1 - e.y0) > 1e-2 ? e.x1 - e.x0 : e.x - e.x0;
+      const dy = e.t === 'C' && Math.hypot(e.x1 - e.x0, e.y1 - e.y0) > 1e-2 ? e.y1 - e.y0 : e.y - e.y0;
+      const l = Math.hypot(dx, dy) || 1;
+      return [dx / l, dy / l];
+    };
+    const tangentIn = (e) => {
+      const dx = e.t === 'C' && Math.hypot(e.x - e.x2, e.y - e.y2) > 1e-2 ? e.x - e.x2 : e.x - e.x0;
+      const dy = e.t === 'C' && Math.hypot(e.x - e.x2, e.y - e.y2) > 1e-2 ? e.y - e.y2 : e.y - e.y0;
+      const l = Math.hypot(dx, dy) || 1;
+      return [dx / l, dy / l];
+    };
+
+    const cornerCos = (ePrev, eNext) => {
+      const [ix, iy] = tangentIn(ePrev);
+      const [ox, oy] = tangentOut(eNext);
+      return ix * ox + iy * oy;
+    };
+
+    // 闭合路径优先从最锐利角点切开，防止一整条斜边恰好跨在 M 接缝上被截断
+    let rot = 0;
+    if (sp.closed && n > 2) {
+      let minDot = 2;
+      for (let k = 0; k < n; k++) {
+        const d = cornerCos(rawEdges[(k - 1 + n) % n], rawEdges[k]);
+        if (d < 0.88 && d < minDot) { minDot = d; rot = k; }
+      }
+    }
+    const edges = rot === 0 ? rawEdges : [...rawEdges.slice(rot), ...rawEdges.slice(0, rot)];
+    const hardCorner = new Uint8Array(n);
+    for (let k = 1; k < n; k++) {
+      if (cornerCos(edges[k - 1], edges[k]) < 0.78) hardCorner[k] = 1; // > ~38.7° 为硬角点，绝不削角
+    }
+
+    const fitsLine = (i0, i1) => {
+      // 闭合路径至少保留 3 条边
+      if (sp.closed && (i1 - i0 + 1) > n - 2) return false;
+      const ax = edges[i0].x0, ay = edges[i0].y0;
+      const bx = edges[i1].x, by = edges[i1].y;
+      const dx = bx - ax, dy = by - ay;
+      const L = Math.hypot(dx, dy);
+      if (L < 4) return false;
+      const ux = dx / L, uy = dy / L;
+      const nx = -uy, ny = ux;
+      const effTol = L >= 45 ? Math.min(tol * 1.48, Math.max(tol, L * 0.011)) : tol;
+      let maxAbs = 0;
+      let minS = 0;
+      let maxS = 0;
+      let prevProj = -0.6;
+      const testPt = (x, y) => {
+        const rx = x - ax, ry = y - ay;
+        const proj = rx * ux + ry * uy;
+        if (proj < prevProj - 0.65 || proj < -0.65 || proj > L + 0.65) return false;
+        if (proj > prevProj) prevProj = proj;
+        const sd = rx * nx + ry * ny;
+        const ad = Math.abs(sd);
+        if (ad > effTol) return false;
+        if (ad > maxAbs) maxAbs = ad;
+        if (sd < minS) minS = sd;
+        if (sd > maxS) maxS = sd;
+        return true;
+      };
+      for (let k = i0; k <= i1; k++) {
+        if (k > i0 && hardCorner[k]) return false;
+        const e = edges[k];
+        if (e.t === 'L') {
+          if (!testPt(e.x, e.y)) return false;
+        } else {
+          for (let st = 1; st <= 5; st++) {
+            const t = st / 5, mt = 1 - t;
+            const cx = mt * mt * mt * e.x0 + 3 * mt * mt * t * e.x1 + 3 * mt * t * t * e.x2 + t * t * t * e.x;
+            const cy = mt * mt * mt * e.y0 + 3 * mt * mt * t * e.y1 + 3 * mt * t * t * e.y2 + t * t * t * e.y;
+            if (!testPt(cx, cy)) return false;
+          }
+        }
+      }
+      if (maxAbs / L > 0.024) return false;
+      // 单侧持续拱起视作真实缓弧（严格收紧容差），左右交替摆动视作波浪噪边（直接拉直）
+      const oneSided = minS > -0.22 || maxS < 0.22;
+      if (oneSided && (maxAbs > tol * 0.58 || maxAbs / L > 0.014)) return false;
+      return true;
+    };
+
+    const simplified = [];
+    let i = 0;
+    while (i < n) {
+      let bestEnd = -1;
+      const maxEnd = sp.closed ? Math.min(n - 1, i + n - 3) : n - 1;
+      for (let j = i; j <= maxEnd; j++) {
+        if (j > i && hardCorner[j]) break;
+        if (fitsLine(i, j)) bestEnd = j;
+      }
+      if (bestEnd >= i && (bestEnd > i || edges[i].t === 'C')) {
+        simplified.push({ t: 'L', x: edges[bestEnd].x, y: edges[bestEnd].y });
+        i = bestEnd + 1;
+      } else {
+        const e = edges[i];
+        simplified.push(e.t === 'C'
+          ? { t: 'C', x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, x: e.x, y: e.y }
+          : { t: 'L', x: e.x, y: e.y });
+        i++;
+      }
+    }
+
+    if (simplified.length === 0) continue;
+    result.push({ t: 'M', x: edges[0].x0, y: edges[0].y0 });
+    for (const s of simplified) result.push(s);
+    if (sp.closed) result.push({ t: 'Z' });
+  }
+  return result;
+}
+
+export function rebuildPathGeometry(pathObj, precision = 2) {
+  const m = analyzeSegments(pathObj.segs);
+  pathObj.rawD = serializeAbsolutePath(pathObj.segs, precision);
+  pathObj.area = m.area;
+  pathObj.bbox = m.bbox;
+  pathObj.nodeCount = m.nodeCount;
+  pathObj.cubicCount = m.cubicCount;
+  return pathObj;
+}
+
+export function applyStraightenToModel(model, enabled, editedPathIds = null) {
+  if (!model?.paths) return;
+  const maxDim = Math.max(model.width || 0, model.height || 0);
+  const tol = enabled ? Math.min(1.15, Math.max(0.45, maxDim / 1450)) : 0;
+  for (const p of model.paths) {
+    if (editedPathIds && editedPathIds.has(p.id)) continue;
+    const base = p.origSegs || p.segs;
+    p.segs = tol > 0 ? straightenNearLinearChains(base, tol) : base.map((s) => ({ ...s }));
+    rebuildPathGeometry(p, 2);
+  }
+}
+
+// 解析 VTracer 输出的 SVG 字符串，返回结构化文档模型（支持浅底 / 深黑底 / 品牌色 carrier / 直线规整 / 叠层细条清理）
+export function parseTracedSvg(svgText, fallbackW = 512, fallbackH = 512, { carrierHint = null, straighten = false, stripHairlines = false } = {}) {
   const parser = new DOMParser();
   const doc = parser.parseFromString(svgText, 'image/svg+xml');
   const svgEl = doc.querySelector('svg');
@@ -405,8 +636,8 @@ export function parseTracedSvg(svgText, fallbackW = 512, fallbackH = 512, { carr
   if (vb) {
     const nums = vb.trim().split(/[\s,]+/).map(Number);
     if (nums.length === 4 && nums[2] > 0 && nums[3] > 0) {
-      if (!width) width = nums[2];
-      if (!height) height = nums[3];
+      width = nums[2];
+      height = nums[3];
     }
   }
   if (!width) width = fallbackW;
@@ -435,14 +666,22 @@ export function parseTracedSvg(svgText, fallbackW = 512, fallbackH = 512, { carr
         const opacity = child.getAttribute('opacity') ?? child.getAttribute('fill-opacity');
         if (opacity !== null && parseFloat(opacity) === 0) continue;
         const color = fill || '#000000';
-        const segs = parsePathToAbsolute(rawD, curX, curY);
+        let origSegs = parsePathToAbsolute(rawD, curX, curY);
+        if (origSegs.length === 0) continue;
+        if (stripHairlines) {
+          origSegs = stripStackedHairlineSubpaths(origSegs);
+          if (origSegs.length === 0) continue;
+        }
+        const strTol = Math.min(1.15, Math.max(0.45, Math.max(width, height) / 1450));
+        const segs = straighten ? straightenNearLinearChains(origSegs, strTol) : origSegs.map((s) => ({ ...s }));
         if (segs.length === 0) continue;
         const metrics = analyzeSegments(segs);
-        const needBaked = Math.abs(curX) > 1e-4 || Math.abs(curY) > 1e-4;
+        const needBaked = Math.abs(curX) > 1e-4 || Math.abs(curY) > 1e-4 || straighten || stripHairlines;
         paths.push({
           id: nextId++,
           origColor: color,
           rawD: needBaked ? serializeAbsolutePath(segs, 2) : rawD.trim(),
+          origSegs,
           segs,
           area: metrics.area,
           bbox: metrics.bbox,
@@ -559,47 +798,52 @@ export function parseTracedSvg(svgText, fallbackW = 512, fallbackH = 512, { carr
     paths,
     colors,
     outerBgPathIds,
+    hasOwnBg: outerBgPathIds.length > 0,
   };
 }
 
-// 提取可视化的角点、平滑锚点与三次贝塞尔控制手柄（用于「节点检查」视图）
-export function extractNodeOverlay(paths, hiddenColors, deletedIds, soloColor, maxNodes = 2800) {
+// 提取可交互编辑的角点、平滑锚点与三次贝塞尔控制手柄（用于「节点检查/微调」视图）
+export function extractNodeOverlay(paths, hiddenColors, deletedIds, soloColor, maxNodes = 2600, focusPid = null) {
   const corners = [];
   const smooths = [];
   const handles = [];
+  const anchorMap = new Map();
+  const handleMap = new Map();
   let truncated = false;
 
   for (const p of paths) {
+    if (focusPid !== null && p.id !== focusPid) continue;
     if (deletedIds.has(p.id)) continue;
     if (soloColor && p.origColor !== soloColor) continue;
     if (!soloColor && hiddenColors.has(p.origColor)) continue;
 
-    // 拆分子路径
+    // 拆分子路径并保留原始 segs 下标
     const subpaths = [];
     let cur = null;
-    for (const s of p.segs) {
+    for (let si = 0; si < p.segs.length; si++) {
+      const s = p.segs[si];
       if (s.t === 'M') {
-        cur = { start: { x: s.x, y: s.y }, items: [], closed: false };
+        cur = { mIdx: si, x: s.x, y: s.y, items: [], closed: false };
         subpaths.push(cur);
       } else if (s.t === 'Z') {
         if (cur) cur.closed = true;
-      } else if (cur) {
-        cur.items.push(s);
+      } else if (cur && (s.t === 'L' || s.t === 'C')) {
+        cur.items.push({ si, s });
       }
     }
 
-    for (const sp of subpaths) {
+    for (let spIdx = 0; spIdx < subpaths.length; spIdx++) {
+      const sp = subpaths[spIdx];
       if (sp.items.length === 0) continue;
-      let px = sp.start.x, py = sp.start.y;
+      let px = sp.x, py = sp.y;
       const edges = [];
 
-      for (const s of sp.items) {
+      for (const { si, s } of sp.items) {
         if (s.t === 'L') {
           if (Math.hypot(s.x - px, s.y - py) > 1e-3) {
             edges.push({
-              kind: 'L',
-              x0: px, y0: py,
-              x1: s.x, y1: s.y,
+              si, kind: 'L',
+              x0: px, y0: py, x1: s.x, y1: s.y,
               outDx: s.x - px, outDy: s.y - py,
               inDx: s.x - px, inDy: s.y - py,
             });
@@ -607,52 +851,280 @@ export function extractNodeOverlay(paths, hiddenColors, deletedIds, soloColor, m
           px = s.x; py = s.y;
         } else if (s.t === 'C') {
           edges.push({
-            kind: 'C',
+            si, kind: 'C',
             x0: px, y0: py,
-            c1x: s.x1, c1y: s.y1,
-            c2x: s.x2, c2y: s.y2,
+            c1x: s.x1, c1y: s.y1, c2x: s.x2, c2y: s.y2,
             x1: s.x, y1: s.y,
             outDx: Math.hypot(s.x1 - px, s.y1 - py) > 1e-3 ? s.x1 - px : s.x - px,
             outDy: Math.hypot(s.x1 - px, s.y1 - py) > 1e-3 ? s.y1 - py : s.y - py,
             inDx: Math.hypot(s.x - s.x2, s.y - s.y2) > 1e-3 ? s.x - s.x2 : s.x - px,
             inDy: Math.hypot(s.x - s.x2, s.y - s.y2) > 1e-3 ? s.y - s.y2 : s.y - py,
           });
-          handles.push({ ax: px, ay: py, hx: s.x1, hy: s.y1 });
-          handles.push({ ax: s.x, ay: s.y, hx: s.x2, hy: s.y2 });
           px = s.x; py = s.y;
         }
       }
 
       const n = edges.length;
       if (n === 0) continue;
+      const lastEdge = edges[n - 1];
+      const weldedClose = sp.closed && Math.hypot(lastEdge.x1 - sp.x, lastEdge.y1 - sp.y) < 0.05;
 
       for (let k = 0; k < n; k++) {
         if (corners.length + smooths.length >= maxNodes) {
           truncated = true;
-          return { corners, smooths, handles, truncated };
+          return { corners, smooths, handles, truncated, anchorMap, handleMap };
         }
         const eNext = edges[k];
         const ePrev = k > 0 ? edges[k - 1] : (sp.closed ? edges[n - 1] : null);
+        const segIdx = k === 0 ? sp.mIdx : edges[k - 1].si;
+        const closeSegIdx = (k === 0 && weldedClose) ? lastEdge.si : -1;
         let isSmooth = false;
         if (ePrev && (ePrev.kind === 'C' || eNext.kind === 'C')) {
           const l1 = Math.hypot(ePrev.inDx, ePrev.inDy);
           const l2 = Math.hypot(eNext.outDx, eNext.outDy);
           if (l1 > 1e-3 && l2 > 1e-3) {
             const dot = (ePrev.inDx * eNext.outDx + ePrev.inDy * eNext.outDy) / (l1 * l2);
-            if (dot > 0.94) isSmooth = true; // 夹角 < ~20° 判为平滑锚点
+            if (dot > 0.94) isSmooth = true;
           }
         }
-        if (isSmooth) smooths.push({ x: eNext.x0, y: eNext.y0 });
-        else corners.push({ x: eNext.x0, y: eNext.y0 });
+        const key = `${p.id}:${segIdx}`;
+        const anchor = {
+          key,
+          pid: p.id,
+          segIdx,
+          closeSegIdx,
+          inEdgeSi: ePrev ? ePrev.si : -1,
+          outEdgeSi: eNext.si,
+          x: eNext.x0,
+          y: eNext.y0,
+          isSmooth,
+        };
+        anchorMap.set(key, anchor);
+        if (isSmooth) smooths.push(anchor);
+        else corners.push(anchor);
+
+        if (eNext.kind === 'C') {
+          const opp = (ePrev && ePrev.kind === 'C' && (k > 0 || weldedClose)) ? ePrev : null;
+          const hk1 = `${p.id}:${eNext.si}:c1`;
+          const h1 = {
+            key: hk1, pid: p.id, segIdx: eNext.si, kind: 'c1', anchorKey: key,
+            oppSegIdx: opp ? opp.si : -1, oppKind: opp ? 'c2' : '', isSmooth,
+            ax: eNext.x0, ay: eNext.y0, hx: eNext.c1x, hy: eNext.c1y,
+          };
+          handles.push(h1);
+          handleMap.set(hk1, h1);
+        }
+        if (ePrev && ePrev.kind === 'C' && (k > 0 || weldedClose)) {
+          const opp = eNext.kind === 'C' ? eNext : null;
+          const hk2 = `${p.id}:${ePrev.si}:c2`;
+          const h2 = {
+            key: hk2, pid: p.id, segIdx: ePrev.si, kind: 'c2', anchorKey: key,
+            oppSegIdx: opp ? opp.si : -1, oppKind: opp ? 'c1' : '', isSmooth,
+            ax: ePrev.x1, ay: ePrev.y1, hx: ePrev.c2x, hy: ePrev.c2y,
+          };
+          handles.push(h2);
+          handleMap.set(hk2, h2);
+        }
       }
       if (!sp.closed) {
-        const last = edges[n - 1];
-        corners.push({ x: last.x1, y: last.y1 });
+        const key = `${p.id}:${lastEdge.si}`;
+        const anchor = {
+          key, pid: p.id, segIdx: lastEdge.si, closeSegIdx: -1,
+          inEdgeSi: lastEdge.si, outEdgeSi: -1,
+          x: lastEdge.x1, y: lastEdge.y1, isSmooth: false,
+        };
+        anchorMap.set(key, anchor);
+        corners.push(anchor);
+        if (lastEdge.kind === 'C') {
+          const hk2 = `${p.id}:${lastEdge.si}:c2`;
+          const h2 = {
+            key: hk2, pid: p.id, segIdx: lastEdge.si, kind: 'c2', anchorKey: key,
+            oppSegIdx: -1, oppKind: '', isSmooth: false,
+            ax: lastEdge.x1, ay: lastEdge.y1, hx: lastEdge.c2x, hy: lastEdge.c2y,
+          };
+          handles.push(h2);
+          handleMap.set(hk2, h2);
+        }
       }
     }
   }
 
-  return { corners, smooths, handles, truncated };
+  return { corners, smooths, handles, truncated, anchorMap, handleMap };
+}
+
+export function movePathAnchor(pathObj, anchor, nx, ny) {
+  const segs = pathObj.segs;
+  const target = segs[anchor.segIdx];
+  if (!target) return;
+  const dx = nx - target.x;
+  const dy = ny - target.y;
+  target.x = nx;
+  target.y = ny;
+  if (target.t === 'C') {
+    target.x2 += dx;
+    target.y2 += dy;
+  }
+  if (anchor.closeSegIdx >= 0 && segs[anchor.closeSegIdx]) {
+    const cs = segs[anchor.closeSegIdx];
+    cs.x = nx;
+    cs.y = ny;
+    if (cs.t === 'C') {
+      cs.x2 += dx;
+      cs.y2 += dy;
+    }
+  }
+  if (anchor.outEdgeSi >= 0 && segs[anchor.outEdgeSi]?.t === 'C') {
+    segs[anchor.outEdgeSi].x1 += dx;
+    segs[anchor.outEdgeSi].y1 += dy;
+  }
+  anchor.x = nx;
+  anchor.y = ny;
+  rebuildPathGeometry(pathObj, 2);
+}
+
+export function movePathHandle(pathObj, handle, hx, hy, { breakTangent = false } = {}) {
+  const seg = pathObj.segs[handle.segIdx];
+  if (!seg || seg.t !== 'C') return;
+  if (handle.kind === 'c1') { seg.x1 = hx; seg.y1 = hy; }
+  else { seg.x2 = hx; seg.y2 = hy; }
+  handle.hx = hx;
+  handle.hy = hy;
+  if (!breakTangent && handle.isSmooth && handle.oppSegIdx >= 0) {
+    const opp = pathObj.segs[handle.oppSegIdx];
+    if (opp && opp.t === 'C') {
+      const vx = handle.ax - hx;
+      const vy = handle.ay - hy;
+      const vl = Math.hypot(vx, vy);
+      if (vl > 1e-3) {
+        const ox = (handle.oppKind === 'c1' ? opp.x1 : opp.x2) - handle.ax;
+        const oy = (handle.oppKind === 'c1' ? opp.y1 : opp.y2) - handle.ay;
+        const ol = Math.hypot(ox, oy);
+        const nx = handle.ax + (vx / vl) * ol;
+        const ny = handle.ay + (vy / vl) * ol;
+        if (handle.oppKind === 'c1') { opp.x1 = nx; opp.y1 = ny; }
+        else { opp.x2 = nx; opp.y2 = ny; }
+      }
+    }
+  }
+  rebuildPathGeometry(pathObj, 2);
+}
+
+export function deletePathAnchors(pathObj, segIdxSet) {
+  const subpaths = [];
+  let cur = null;
+  for (let si = 0; si < pathObj.segs.length; si++) {
+    const s = pathObj.segs[si];
+    if (s.t === 'M') {
+      cur = { mIdx: si, x: s.x, y: s.y, items: [], closed: false };
+      subpaths.push(cur);
+    } else if (s.t === 'Z') {
+      if (cur) cur.closed = true;
+    } else if (cur && (s.t === 'L' || s.t === 'C')) {
+      cur.items.push({ si, s: { ...s } });
+    }
+  }
+
+  const nextSegs = [];
+  for (const sp of subpaths) {
+    if (sp.items.length === 0) continue;
+    // 转为节点-出边列表（闭合且首尾未显式重合时补一条隐式直边）
+    const last = sp.items[sp.items.length - 1];
+    const welded = sp.closed && Math.hypot(last.s.x - sp.x, last.s.y - sp.y) < 0.05;
+    const nodes = [];
+    if (sp.closed) {
+      const edges = sp.items.map((it) => ({ ...it.s }));
+      const origIdx = [sp.mIdx, ...sp.items.slice(0, welded ? -1 : sp.items.length).map((it) => it.si)];
+      if (!welded) edges.push({ t: 'L', x: sp.x, y: sp.y });
+      const coords = [{ x: sp.x, y: sp.y }];
+      for (let i = 0; i < edges.length - 1; i++) coords.push({ x: edges[i].x, y: edges[i].y });
+      for (let i = 0; i < coords.length; i++) {
+        nodes.push({ si: origIdx[i], x: coords[i].x, y: coords[i].y, out: edges[i] });
+      }
+      for (let i = nodes.length - 1; i >= 0; i--) {
+        if (!segIdxSet.has(nodes[i].si)) continue;
+        if (nodes.length <= 3) { nodes.length = 0; break; }
+        const prev = nodes[(i - 1 + nodes.length) % nodes.length];
+        const rem = nodes[i];
+        const e1 = prev.out;
+        const e2 = rem.out;
+        if (e1.t === 'C' && e2.t === 'C') {
+          prev.out = { t: 'C', x1: e1.x1, y1: e1.y1, x2: e2.x2, y2: e2.y2, x: e2.x, y: e2.y };
+        } else if (e1.t === 'C') {
+          prev.out = { t: 'C', x1: e1.x1, y1: e1.y1, x2: (rem.x + e2.x) * 0.5, y2: (rem.y + e2.y) * 0.5, x: e2.x, y: e2.y };
+        } else if (e2.t === 'C') {
+          prev.out = { t: 'C', x1: (prev.x + rem.x) * 0.5, y1: (prev.y + rem.y) * 0.5, x2: e2.x2, y2: e2.y2, x: e2.x, y: e2.y };
+        } else {
+          prev.out = { t: 'L', x: e2.x, y: e2.y };
+        }
+        nodes.splice(i, 1);
+      }
+      if (nodes.length >= 3) {
+        nextSegs.push({ t: 'M', x: nodes[0].x, y: nodes[0].y });
+        for (const nd of nodes) nextSegs.push(nd.out);
+        nextSegs.push({ t: 'Z' });
+      }
+    } else {
+      nodes.push({ si: sp.mIdx, x: sp.x, y: sp.y, inEdge: null });
+      for (const it of sp.items) nodes.push({ si: it.si, x: it.s.x, y: it.s.y, inEdge: it.s });
+      for (let i = nodes.length - 1; i >= 0; i--) {
+        if (!segIdxSet.has(nodes[i].si)) continue;
+        if (nodes.length <= 2) { nodes.length = 0; break; }
+        if (i === 0) {
+          nodes[1].inEdge = null;
+        } else if (i < nodes.length - 1) {
+          const e1 = nodes[i].inEdge;
+          const e2 = nodes[i + 1].inEdge;
+          if (e1?.t === 'C' && e2?.t === 'C') {
+            nodes[i + 1].inEdge = { t: 'C', x1: e1.x1, y1: e1.y1, x2: e2.x2, y2: e2.y2, x: e2.x, y: e2.y };
+          } else {
+            nodes[i + 1].inEdge = { t: 'L', x: nodes[i + 1].x, y: nodes[i + 1].y };
+          }
+        }
+        nodes.splice(i, 1);
+      }
+      if (nodes.length >= 2) {
+        nextSegs.push({ t: 'M', x: nodes[0].x, y: nodes[0].y });
+        for (let i = 1; i < nodes.length; i++) nextSegs.push(nodes[i].inEdge);
+      }
+    }
+  }
+
+  pathObj.segs = nextSegs;
+  if (nextSegs.length === 0) return false;
+  rebuildPathGeometry(pathObj, 2);
+  return true;
+}
+
+export function straightenPathAnchors(pathObj, anchors) {
+  if (!anchors.length) return 0;
+  const segs = pathObj.segs;
+  const selSet = new Set(anchors.map((a) => a.segIdx));
+  const edgeTargets = new Set();
+  if (anchors.length >= 2) {
+    // 选中多个节点时优先拉直两端均在选区内的曲线边
+    for (const a of anchors) {
+      if (a.inEdgeSi >= 0) {
+        const hasPrev = anchors.some((b) => b.outEdgeSi === a.inEdgeSi);
+        if (hasPrev && segs[a.inEdgeSi]?.t === 'C') edgeTargets.add(a.inEdgeSi);
+      }
+    }
+  }
+  if (edgeTargets.size === 0) {
+    for (const a of anchors) {
+      if (a.inEdgeSi >= 0 && segs[a.inEdgeSi]?.t === 'C') edgeTargets.add(a.inEdgeSi);
+      else if (selSet.size === 1 && a.outEdgeSi >= 0 && segs[a.outEdgeSi]?.t === 'C') edgeTargets.add(a.outEdgeSi);
+    }
+  }
+  let count = 0;
+  for (const si of edgeTargets) {
+    const s = segs[si];
+    if (s && s.t === 'C') {
+      segs[si] = { t: 'L', x: s.x, y: s.y };
+      count++;
+    }
+  }
+  if (count > 0) rebuildPathGeometry(pathObj, 2);
+  return count;
 }
 
 // 将活动路径按最终填充色归入唯一色组（保证每色严格 1 个组合，导入 CDR 无需逐个点选）
@@ -709,7 +1181,7 @@ export function buildExportSvg(docModel, state, exportOpts) {
     (p) => !deletedIds.has(p.id) && !hiddenColors.has(p.origColor)
   );
   const isBwLike = config.clustering === 'bw' || Boolean(config.gradientOutline);
-  const needWhiteBackdrop = Boolean(includeWhiteBg || (isBwLike && config.autoRemoveBg === false));
+  const needWhiteBackdrop = Boolean(includeWhiteBg || (isBwLike && !docModel.hasOwnBg && config.autoRemoveBg === false));
 
   const wAttr = unit === 'px'
     ? `${formatNum(widthVal, 0)}`
@@ -834,7 +1306,7 @@ export function buildVectorPdfPayload(docModel, state, exportOpts) {
   const canCompound = hierarchical === 'cutout' || isBwLike;
 
   const paths = [];
-  if (includeWhiteBg || (isBwLike && config.autoRemoveBg === false)) {
+  if (includeWhiteBg || (isBwLike && !docModel.hasOwnBg && config.autoRemoveBg === false)) {
     paths.push({
       fill: '#ffffff',
       fillRule: 'nonzero',

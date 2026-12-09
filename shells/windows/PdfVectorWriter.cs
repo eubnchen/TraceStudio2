@@ -145,7 +145,7 @@ internal static class PdfVectorWriter
                 // 5: Info
                 offsets.Add(fs.Position);
                 string safeTitle = EscapePdfHex(title);
-                WriteAscii(string.Format(Inv, "5 0 obj\n<< /Creator (TraceStudio {0} powered by VTracer 1.0) /Producer (TraceStudio Vector PDF Engine) /Title <{1}> >>\nendobj\n", AppVersion, safeTitle));
+                WriteAscii(string.Format(Inv, "5 0 obj\n<< /Creator (TraceStudio2 {0}) /Producer (TraceStudio2 Vector PDF Engine) /Title <{1}> >>\nendobj\n", AppVersion, safeTitle));
 
                 long xrefPos = fs.Position;
                 WriteAscii(string.Format(Inv, "xref\n0 {0}\n", offsets.Count));
@@ -191,7 +191,7 @@ internal static class PdfVectorWriter
     private static string EscapePdfHex(string text)
     {
         // UTF-16BE with BOM，完整支持中文标题不乱码
-        var bytes = Encoding.BigEndianUnicode.GetBytes(text ?? "TraceStudio");
+        var bytes = Encoding.BigEndianUnicode.GetBytes(text ?? "TraceStudio2");
         var sb = new StringBuilder(4 + bytes.Length * 2);
         sb.Append("FEFF");
         foreach (byte b in bytes) sb.AppendFormat(Inv, "{0:X2}", b);

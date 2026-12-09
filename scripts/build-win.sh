@@ -16,10 +16,10 @@ WV2_VERSION="1.0.4370.26"
 
 VERSION="$(python3 -c "import json; print(json.load(open('$REPO_DIR/version.json'))['version'])")"
 BUILD_NO="$(python3 -c "import json; print(json.load(open('$REPO_DIR/version.json'))['build'])")"
-APP_FOLDER_NAME="描摹工作台 TraceStudio"
+APP_FOLDER_NAME="描摹工作台 TraceStudio2"
 OUT_ROOT="$PROJECT_HOME/发布/v$VERSION/Windows"
 APP_OUT="$OUT_ROOT/$APP_FOLDER_NAME"
-ZIP_OUT="$OUT_ROOT/TraceStudio-v${VERSION}-win-x64.zip"
+ZIP_OUT="$OUT_ROOT/TraceStudio2-v${VERSION}-win-x64.zip"
 BUILD_TMP="$REPO_DIR/.winbuild"
 STAGE_OUT="$BUILD_TMP/stage/$APP_FOLDER_NAME"
 
@@ -38,7 +38,7 @@ echo "==> [1/4] 生成 Windows 多尺寸图标 (AppIcon.ico)..."
 swift "$MAC_SHELL_DIR/generate_icon.swift" "$BUILD_TMP/icon_1024.png" >/dev/null
 node "$REPO_DIR/scripts/generate-win-icon.mjs" "$BUILD_TMP/icon_1024.png" "$WIN_SHELL_DIR/AppIcon.ico"
 
-echo "==> [2/4] 交叉编译 Windows 64位原生外壳 (TraceStudio.exe)..."
+echo "==> [2/4] 交叉编译 Windows 64位原生外壳 (TraceStudio2.exe)..."
 dotnet publish "$WIN_SHELL_DIR/TraceStudio.Windows.csproj" \
   -c Release \
   -r win-x64 \
@@ -55,8 +55,16 @@ dotnet publish "$WIN_SHELL_DIR/TraceStudio.Windows.csproj" \
   -o "$BUILD_TMP/publish"
 
 echo "==> [3/4] 装配前端资源、WebView2Loader.dll ($WV2_VERSION) 与 VTracer 1.0.0 引擎..."
-cp "$BUILD_TMP/publish/TraceStudio.exe" "$STAGE_OUT/TraceStudio.exe"
+cp "$BUILD_TMP/publish/TraceStudio2.exe" "$STAGE_OUT/TraceStudio2.exe"
 cp "$VTRACER_EXE" "$STAGE_OUT/bin/vtracer.exe"
+if [[ -f "$REPO_DIR/bin/vectorfree-cli.exe" ]]; then
+  cp "$REPO_DIR/bin/vectorfree-cli.exe" "$STAGE_OUT/bin/vectorfree-cli.exe"
+fi
+if [[ -d "$REPO_DIR/licenses/vectorfree" ]]; then
+  mkdir -p "$STAGE_OUT/licenses/vectorfree"
+  cp -R "$REPO_DIR/licenses/vectorfree/"* "$STAGE_OUT/licenses/vectorfree/"
+fi
+cp "$REPO_DIR/THIRD_PARTY_NOTICES.md" "$STAGE_OUT/THIRD_PARTY_NOTICES.md"
 
 LOADER_SRC="$HOME/.nuget/packages/microsoft.web.webview2/$WV2_VERSION/runtimes/win-x64/native/WebView2Loader.dll"
 if [[ ! -f "$LOADER_SRC" ]]; then
@@ -72,16 +80,16 @@ find "$STAGE_OUT/web" -name ".DS_Store" -delete 2>/dev/null || true
 python3 - "$STAGE_OUT/使用说明.txt" "$VERSION" <<'PYEOF'
 import sys
 out_path, ver = sys.argv[1], sys.argv[2]
-text = f"""描摹工作台 TraceStudio v{ver} · Windows 64位便携免安装版
+text = f"""描摹工作台 TraceStudio2 v{ver} · Windows 64位便携免安装版
 ==========================================================
 
 1. 运行方式：
-   解压完整文件夹后，双击「TraceStudio.exe」即可使用（支持 Windows 10 / 11 64位）。
+   解压完整文件夹后，双击「TraceStudio2.exe」即可使用（支持 Windows 10 / 11 64位）。
    * Windows 11 已自带 WebView2；若 Windows 10 提示缺少 WebView2，按弹窗提示安装微软官方 Evergreen 运行时即可。
 
 2. 请保持目录完整：
-   请勿单独把 TraceStudio.exe 拖出目录（需与 WebView2Loader.dll、bin\\vtracer.exe、web 文件夹同级）。
-   如需桌面图标，请右键 TraceStudio.exe →「发送到 → 桌面快捷方式」。
+   请勿单独把 TraceStudio2.exe 拖出目录（需与 WebView2Loader.dll、bin 引擎目录、web 文件夹同级）。
+   如需桌面图标，请右键 TraceStudio2.exe →「发送到 → 桌面快捷方式」。
 
 3. 常用快捷键：
    - Ctrl+1 / Ctrl+2：切换「描摹工作台」与「自由拼图工作台」
@@ -92,14 +100,14 @@ text = f"""描摹工作台 TraceStudio v{ver} · Windows 64位便携免安装版
    - 自由拼图层级：PageUp 上一层 / PageDown 下一层（+Shift 置顶/置底）
 
 4. 调试面板：
-   命令行运行 TraceStudio.exe --devtools 可启用 F12 开发者工具。
+   命令行运行 TraceStudio2.exe --devtools 可启用 F12 开发者工具。
 """
 with open(out_path, "wb") as f:
     f.write(b"\xef\xbb\xbf" + text.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8"))
 PYEOF
 
 echo "==> [4/4] 原子发布目录并打包 UTF-8 便携压缩包 (.zip)..."
-STAGE_ZIP="$BUILD_TMP/TraceStudio-v${VERSION}-win-x64.zip"
+STAGE_ZIP="$BUILD_TMP/TraceStudio2-v${VERSION}-win-x64.zip"
 python3 - "$BUILD_TMP/stage" "$APP_FOLDER_NAME" "$STAGE_ZIP" <<'PYEOF'
 import os, sys, zipfile
 root, folder, zip_path = sys.argv[1], sys.argv[2], sys.argv[3]

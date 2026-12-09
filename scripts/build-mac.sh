@@ -9,11 +9,11 @@ VTRACER_BIN="$REPO_DIR/bin/vtracer"
 
 VERSION="$(python3 -c "import json; print(json.load(open('$REPO_DIR/version.json'))['version'])")"
 BUILD_NO="$(python3 -c "import json; print(json.load(open('$REPO_DIR/version.json'))['build'])")"
-APP_NAME="描摹工作台 TraceStudio"
-EXEC_NAME="TraceStudio"
+APP_NAME="描摹工作台 TraceStudio2"
+EXEC_NAME="TraceStudio2"
 OUT_DIR="$PROJECT_HOME/发布/v$VERSION"
 APP_BUNDLE="$OUT_DIR/$APP_NAME.app"
-ZIP_OUT="$OUT_DIR/TraceStudio-v${VERSION}-macos-arm64.zip"
+ZIP_OUT="$OUT_DIR/TraceStudio2-v${VERSION}-macos-arm64.zip"
 
 if [[ ! -x "$VTRACER_BIN" ]]; then
   echo "缺少 $VTRACER_BIN，请先运行 zsh scripts/fetch-vtracer.sh 下载 VTracer 1.0.0 引擎。" >&2
@@ -57,6 +57,14 @@ cp -RX "$REPO_DIR/src/"* "$STAGE_APP/Contents/Resources/web/"
 find "$STAGE_APP/Contents/Resources/web" -name ".DS_Store" -delete 2>/dev/null || true
 cp -X "$VTRACER_BIN" "$STAGE_APP/Contents/Resources/bin/vtracer"
 chmod +x "$STAGE_APP/Contents/Resources/bin/vtracer"
+if [[ -f "$REPO_DIR/bin/vectorfree-cli" ]]; then
+  cp -X "$REPO_DIR/bin/vectorfree-cli" "$STAGE_APP/Contents/Resources/bin/vectorfree-cli"
+  chmod +x "$STAGE_APP/Contents/Resources/bin/vectorfree-cli"
+fi
+if [[ -d "$REPO_DIR/licenses/vectorfree" ]]; then
+  mkdir -p "$STAGE_APP/Contents/Resources/licenses/vectorfree"
+  cp -RX "$REPO_DIR/licenses/vectorfree/"* "$STAGE_APP/Contents/Resources/licenses/vectorfree/"
+fi
 
 cat > "$STAGE_APP/Contents/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -66,17 +74,17 @@ cat > "$STAGE_APP/Contents/Info.plist" << EOF
   <key>CFBundleDevelopmentRegion</key>
   <string>zh_CN</string>
   <key>CFBundleDisplayName</key>
-  <string>描摹工作台 TraceStudio</string>
+  <string>描摹工作台 TraceStudio2</string>
   <key>CFBundleExecutable</key>
   <string>$EXEC_NAME</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>com.studio.tracestudio.mac</string>
+  <string>com.studio.tracestudio2.mac</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>描摹工作台</string>
+  <string>TraceStudio2</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

@@ -2,6 +2,7 @@ import {
   DEFAULT_CONFIG,
   PRESETS,
   buildCliPayload,
+  buildVectorFreePayload,
   normalizeHex,
   loadCustomPresets,
   saveCustomPreset,
@@ -13,6 +14,12 @@ import {
 import {
   parseTracedSvg,
   extractNodeOverlay,
+  applyStraightenToModel,
+  rebuildPathGeometry,
+  movePathAnchor,
+  movePathHandle,
+  deletePathAnchors,
+  straightenPathAnchors,
   buildExportSvg,
   buildVectorPdfPayload,
   formatBytes,
@@ -26,8 +33,14 @@ import {
   buildGradientMaskPng,
   prepareBrandTracePng,
   prepareColorCleanPng,
+  extractShadowAwarePalette,
   applyToneLUT,
 } from './image-lab.js';
+import {
+  SUBPIXEL_MAX_PIXELS,
+  traceMonoSubpixelToSvg,
+  traceTwoColorSubpixelToSvg,
+} from './subpixel-tracer.js';
 import { bridge, onHostEvent, formatPlatformText, applyPlatformLabels } from './bridge.js';
 import { createRoasterySamplePng, createSealScanSamplePng } from './samples.js';
 import { createCollageWorkbench } from './collage.js';
@@ -35,7 +48,8 @@ import { createCollageWorkbench } from './collage.js';
 const $ = (id) => document.getElementById(id);
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-const PREVIEW_MAX_DIM = 1600;
+const PREVIEW_MAX_DIM = 2200;
+const MONO_PREVIEW_MAX_DIM = 3600;
 const MIN_ZOOM = 0.12;
 const MAX_ZOOM = 12;
 
@@ -87,6 +101,9 @@ const ui = {
   nodeSubBar: $('nodeSubBar'),
   togHandles: $('togHandles'),
   togDimFill: $('togDimFill'),
+  btnNodeStraighten: $('btnNodeStraighten'),
+  btnNodeDelete: $('btnNodeDelete'),
+  btnNodeShowAll: $('btnNodeShowAll'),
   nodeTruncHint: $('nodeTruncHint'),
   soloBar: $('soloBar'),
   soloSwatch: $('soloSwatch'),
@@ -153,6 +170,8 @@ const ui = {
   ctrlSimplify: $('ctrlSimplify'),
   inpSimplify: $('inpSimplify'),
   valSimplify: $('valSimplify'),
+  engineCardMeta: $('engineCardMeta'),
+  grpEngine: $('grpEngine'),
   ctrlWatershed: $('ctrlWatershed'),
   inpWatershed: $('inpWatershed'),
   valWatershed: $('valWatershed'),
@@ -185,6 +204,8 @@ const ui = {
   valAdaptiveT: $('valAdaptiveT'),
   inpSpeckle: $('inpSpeckle'),
   valSpeckle: $('valSpeckle'),
+  ctrlStraighten: $('ctrlStraighten'),
+  togStraighten: $('togStraighten'),
   ctrlMaxColors: $('ctrlMaxColors'),
   maxColorsStepper: $('maxColorsStepper'),
   valMaxColors: $('valMaxColors'),
@@ -263,6 +284,7 @@ const ui = {
 
 const appState = {
   workspace: 'trace', // 'trace' | 'collage'
+  hasVectorFree: false,
   theme: localStorage.getItem('ts_theme') || 'light',
   tab: 'trace',       // 'trace' | 'palette' | 'export'
   view: 'side',       // 'split' | 'side' | 'vector' | 'original' | 'wireframe' | 'nodes'
@@ -279,6 +301,7 @@ const appState = {
   activeId: null,
   nextDocId: 1,
   lastNodeCache: null,
+  selectedNodes: new Set(), // Set<`${pid}:${segIdx}`>
 };
 
 let debounceTimer = null;
@@ -331,10 +354,12 @@ async function init() {
   bindEvents();
 
   const info = await bridge.getRuntimeInfo();
+  appState.hasVectorFree = Boolean(info?.hasVectorFree);
   if (info?.engine) {
     const archTag = info.arch ? ` · ${String(info.arch).toUpperCase()}` : '';
     ui.statusEngine.textContent = `${info.engine.toUpperCase()}${archTag}`;
   }
+  syncTraceControls();
   if (info?.platform === 'macos') {
     document.body.classList.add('is-mac');
   }
@@ -477,7 +502,7 @@ function setTool(tool, syncView = true) {
   const hudMap = {
     pan: ['1-6', '切换视图'],
     split: ['A', '卷帘对比'],
-    nodes: ['N', '节点检查'],
+    nodes: ['N', '拖点/手柄微调 · 双击或 ⌫ 删点'],
     eyedropper: ['I', '吸管定位 · ⌥点击去底'],
     eraser: ['E', '点选删碎斑 · ⌘Z撤销'],
   };
@@ -694,6 +719,9 @@ async function ingestRawFiles(rawFiles) {
       stale: false,
       traceModel: null,
       traceSeq: 0,
+      nodeEditRev: 0,
+      editedPathIds: new Set(),
+      focusNodePid: null,
       svgEstCache: null,
       elapsedMs: 0,
       previewScale: 1,
@@ -707,7 +735,7 @@ async function ingestRawFiles(rawFiles) {
       soloColor: null,
       selectedColor: null,
       exportOpts: {
-        format: 'grouped-svg',
+        format: 'pdf',
         unit: 'mm',
         widthVal: wMm,
         heightVal: hMm,
@@ -808,31 +836,123 @@ function markDocStale(doc) {
   }
 }
 
+function resolveTraceEngine(cfg) {
+  const pref = cfg?.engine || 'auto';
+  if (cfg?.mode === 'pixel') return 'vtracer';
+  if (cfg?.clustering === 'bw' && cfg?.adaptive && !cfg?.gradientOutline) return 'subpixel';
+  if (pref === 'vtracer') return 'vtracer';
+  if (pref === 'subpixel') return 'subpixel';
+  if (pref === 'vectorfree' || pref === 'auto') {
+    return appState.hasVectorFree ? 'vectorfree' : 'subpixel';
+  }
+  return 'subpixel';
+}
+
 function prepareRaster(doc, { forPreview = true } = {}) {
+  const cfg = doc.config;
+  const resolvedEngine = resolveTraceEngine(cfg);
+  const useVectorFree = resolvedEngine === 'vectorfree';
+  const allowSubpixel = resolvedEngine === 'subpixel';
+  const isMonoCfg = cfg.clustering === 'bw' || Boolean(cfg.gradientOutline);
   const maxDim = Math.max(doc.width, doc.height);
-  const needScale = forPreview && maxDim > PREVIEW_MAX_DIM;
-  const scale = needScale ? PREVIEW_MAX_DIM / maxDim : 1;
+  const previewCap = isMonoCfg ? MONO_PREVIEW_MAX_DIM : PREVIEW_MAX_DIM;
+  // VectorFree 走原图全分辨率（与旧版 0.3.13 一致，不压缩 8K 清晰度）
+  const needScale = !useVectorFree && forPreview && maxDim > previewCap;
+  const scale = needScale ? previewCap / maxDim : 1;
   const tw = Math.max(1, Math.round(doc.width * scale));
   const th = Math.max(1, Math.round(doc.height * scale));
-  const cfg = doc.config;
+  const canSubpixel = allowSubpixel && cfg.mode !== 'pixel' && tw * th <= SUBPIXEL_MAX_PIXELS;
+  const spSimplify = scale < 1 ? cfg.simplify * scale : cfg.simplify;
+  const spSpeckle = scale < 1 ? Math.max(1, Math.round(cfg.filterSpeckle * scale)) : cfg.filterSpeckle;
+  const spStraighten = cfg.mode === 'spline' && cfg.straightenLines !== false;
 
-  // 1. 0.3.5 渐变取轮廓（RGB 最大通道差 / 透明度灰度掩模 -> 单色矢量轮廓）
+  // 1. 0.3.5 渐变取轮廓（RGB 最大通道差 / 透明度灰度掩模 -> 亚像素单色矢量轮廓）
   if (cfg.gradientOutline) {
     const mask = buildGradientMaskPng(doc.imgEl, tw, th, {
       contrastBias: cfg.gradientBias || 0,
       brightness: cfg.brightness || 0,
       contrast: cfg.contrast || 0,
     });
+    if (canSubpixel && mask.rgba) {
+      const localSvg = traceMonoSubpixelToSvg(mask.rgba, tw, th, {
+        adaptive: false,
+        threshold: 128,
+        simplify: spSimplify,
+        filterSpeckle: spSpeckle,
+        mode: cfg.mode,
+        straightenLines: spStraighten,
+        pathPrecision: cfg.pathPrecision ?? 2,
+      });
+      return { base64: null, localSvg, scale, overrideCli: null, carrierHint: null, brandColors: [] };
+    }
     return {
       base64: mask.base64,
+      useVectorFree,
       scale,
-      overrideCli: { clustering: 'bw', hierarchical: 'stacked', adaptive: false, threshold: 128 },
-      carrierHint: null,
+      overrideCli: useVectorFree ? { blackWhite: true } : { clustering: 'bw', hierarchical: 'stacked', adaptive: false, threshold: 128 },
+      carrierHint: useVectorFree ? '#ffffff' : null,
       brandColors: [],
     };
   }
 
   const isMono = cfg.clustering === 'bw' || Boolean(cfg.gradientOutline);
+  const needFilter = cfg.contrast !== 0 || cfg.brightness !== 0;
+
+  // 1B. 黑白线稿 / 扫描自适应：优先走亚像素等值线 + Schneider 拟合（保留 50% 真实笔画粗细、小字与方角）
+  if (isMono && canSubpixel) {
+    const canvas = document.createElement('canvas');
+    canvas.width = tw;
+    canvas.height = th;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(doc.imgEl, 0, 0, tw, th);
+    const imgData = ctx.getImageData(0, 0, tw, th);
+    if (needFilter) applyToneLUT(imgData.data, cfg.brightness || 0, cfg.contrast || 0);
+    const localSvg = traceMonoSubpixelToSvg(imgData.data, tw, th, {
+      adaptive: Boolean(cfg.adaptive),
+      adaptiveWindow: cfg.adaptiveWindow ? Math.round(cfg.adaptiveWindow * scale) : 0,
+      adaptiveT: cfg.adaptiveT ?? 15,
+      threshold: cfg.threshold ?? 138,
+      simplify: spSimplify,
+      filterSpeckle: spSpeckle,
+      mode: cfg.mode,
+      straightenLines: spStraighten,
+      pathPrecision: cfg.pathPrecision ?? 2,
+    });
+    return { base64: null, localSvg, scale, overrideCli: null, carrierHint: null, brandColors: [] };
+  }
+
+  // 1C. VectorFree 0.5.0（旧版 0.3.13 同款全分辨率引擎：无损透传原图字节，品牌色板/渐变掩模复用前处理结果）
+  if (useVectorFree) {
+    if (cfg.smartColors || (doc.targetBox && !isMono)) {
+      const plan = prepareBrandTracePng(doc.imgEl, tw, th, {
+        sampleBox: doc.sampleBox,
+        targetBox: doc.targetBox,
+        count: cfg.brandCount || 6,
+        clearEdge: Boolean(cfg.clearEdge && doc.targetBox),
+        brightness: cfg.brightness || 0,
+        contrast: cfg.contrast || 0,
+      });
+      if (plan.active && plan.base64) {
+        const overrideCli = {};
+        if (plan.palette?.length >= 2) overrideCli.palette = plan.palette;
+        return { base64: plan.base64, useVectorFree: true, scale: 1, overrideCli, carrierHint: plan.carrier, brandColors: plan.colors || [] };
+      }
+    }
+    if (!needFilter && /^image\/(png|jpeg|webp|gif|bmp)$/i.test(doc.mime)) {
+      return { base64: doc.base64, useVectorFree: true, scale: 1, overrideCli: null, carrierHint: isMono ? '#ffffff' : null, brandColors: [] };
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = tw;
+    canvas.height = th;
+    const ctx = canvas.getContext('2d', { willReadFrequently: needFilter });
+    ctx.drawImage(doc.imgEl, 0, 0, tw, th);
+    if (needFilter) {
+      const imgData = ctx.getImageData(0, 0, tw, th);
+      applyToneLUT(imgData.data, cfg.brightness || 0, cfg.contrast || 0);
+      ctx.putImageData(imgData, 0, 0);
+    }
+    return { base64: canvas.toDataURL('image/png').split(',')[1], useVectorFree: true, scale: 1, overrideCli: null, carrierHint: isMono ? '#ffffff' : null, brandColors: [] };
+  }
 
   // 2. 0.3.5 品牌色板 · 7 色相家族智能主色 + 框选取色/框选描摹范围 + 贴框清理
   if (cfg.smartColors || (doc.targetBox && !isMono)) {
@@ -861,11 +981,44 @@ function prepareRaster(doc, { forPreview = true } = {}) {
   }
 
   const isColorMode = !isMono;
-  const needFilter = cfg.contrast !== 0 || cfg.brightness !== 0;
+  const cleanFixedPal = cfg.usePalette && Array.isArray(cfg.palette)
+    ? cfg.palette.filter((h) => typeof h === 'string' && /^#[0-9a-f]{6}$/i.test(h))
+    : [];
+  const wantTwoColorSubpixel = isColorMode && canSubpixel && (
+    (cfg.usePalette && cleanFixedPal.length === 2) ||
+    (!cfg.usePalette && cfg.useMaxColors && cfg.maxColors === 2)
+  );
+  if (wantTwoColorSubpixel) {
+    const canvas = document.createElement('canvas');
+    canvas.width = tw;
+    canvas.height = th;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(doc.imgEl, 0, 0, tw, th);
+    const imgData = ctx.getImageData(0, 0, tw, th);
+    if (needFilter) applyToneLUT(imgData.data, cfg.brightness || 0, cfg.contrast || 0);
+    const pal2 = cleanFixedPal.length === 2
+      ? cleanFixedPal
+      : extractShadowAwarePalette(imgData.data, tw, th, 2, { areaExponent: cfg.preserveShadows ? 0.22 : 0.65 });
+    if (pal2?.length === 2) {
+      const res2 = traceTwoColorSubpixelToSvg(imgData.data, tw, th, pal2[0], pal2[1], {
+        hierarchical: cfg.hierarchical || 'cutout',
+        simplify: spSimplify,
+        filterSpeckle: spSpeckle,
+        mode: cfg.mode,
+        straightenLines: spStraighten,
+        pathPrecision: cfg.pathPrecision ?? 2,
+      });
+      if (res2) {
+        return { base64: null, localSvg: res2.svg, scale, overrideCli: null, carrierHint: res2.bgHex, brandColors: [] };
+      }
+    }
+  }
+
+  const wantStackedSnap = isColorMode && cfg.hierarchical === 'stacked' && (cfg.useMaxColors || cfg.usePalette) && cfg.mode !== 'pixel';
   const wantDefringe = isColorMode && cfg.defringe !== false && cfg.mode !== 'pixel';
   const wantShadows = isColorMode && Boolean(cfg.preserveShadows) && cfg.useMaxColors && !cfg.usePalette;
 
-  if (wantDefringe || wantShadows) {
+  if (wantStackedSnap || wantDefringe || wantShadows) {
     const cleaned = prepareColorCleanPng(doc.imgEl, tw, th, {
       brightness: cfg.brightness || 0,
       contrast: cfg.contrast || 0,
@@ -874,8 +1027,12 @@ function prepareRaster(doc, { forPreview = true } = {}) {
       useMaxColors: Boolean(cfg.useMaxColors),
       maxColors: cfg.maxColors || 6,
       usePalette: Boolean(cfg.usePalette),
+      fixedPalette: cfg.palette,
+      snapForStacked: wantStackedSnap,
     });
-    const overrideCli = cleaned.palette?.length >= 2 ? { palette: cleaned.palette } : null;
+    const overrideCli = cleaned.snappedToPalette && cleaned.palette?.length >= 2
+      ? { clustering: 'color-cluster', palette: cleaned.palette }
+      : (cleaned.palette?.length >= 2 ? { palette: cleaned.palette } : null);
     return {
       base64: cleaned.base64,
       scale,
@@ -924,13 +1081,18 @@ async function runTrace(doc, { forPreview = true, cancelPrevious = true, preserv
   }
   renderBatchDock();
 
+  const t0 = performance.now();
   const prep = prepareRaster(doc, { forPreview });
-  const { base64, scale } = prep;
-  const cliOpts = buildCliPayload(doc.config);
-  if (prep.overrideCli) {
+  const { base64, localSvg, scale } = prep;
+  const usedSubpixel = typeof localSvg === 'string';
+  const usedVectorFree = !usedSubpixel && Boolean(prep.useVectorFree);
+  const cliOpts = usedSubpixel
+    ? null
+    : (usedVectorFree ? buildVectorFreePayload(doc.config) : buildCliPayload(doc.config));
+  if (cliOpts && prep.overrideCli) {
     Object.assign(cliOpts, prep.overrideCli);
-    if (prep.overrideCli.palette) delete cliOpts.maxColors;
-    if (prep.overrideCli.clustering === 'bw') {
+    if (!usedVectorFree && prep.overrideCli.palette) delete cliOpts.maxColors;
+    if (!usedVectorFree && prep.overrideCli.clustering === 'bw') {
       delete cliOpts.watershedDetail;
       delete cliOpts.colorPrecision;
       delete cliOpts.gradientStep;
@@ -938,24 +1100,35 @@ async function runTrace(doc, { forPreview = true, cancelPrevious = true, preserv
       delete cliOpts.palette;
     }
   }
-  if (scale < 1) {
+  if (cliOpts && !usedVectorFree && scale < 1) {
     if (cliOpts.simplify) cliOpts.simplify = Number((cliOpts.simplify * scale).toFixed(2));
     if (cliOpts.filterSpeckle) cliOpts.filterSpeckle = Math.max(1, Math.round(cliOpts.filterSpeckle * scale * scale));
   }
 
-  const t0 = performance.now();
   try {
-    const res = await bridge.traceImage(base64, cliOpts, { cancelPrevious });
+    const res = usedSubpixel
+      ? { svg: localSvg, elapsedMs: Math.max(1, Math.round(performance.now() - t0)) }
+      : await bridge.traceImage(base64, cliOpts, { cancelPrevious });
     if (seq !== doc.traceSeq) {
       return null;
     }
+    const wantStraighten = !usedSubpixel && !usedVectorFree && doc.config.mode === 'spline' && doc.config.straightenLines !== false;
+    const isColorStacked = !usedSubpixel && !usedVectorFree && doc.config.clustering !== 'bw' && !doc.config.gradientOutline && doc.config.hierarchical === 'stacked';
     const model = parseTracedSvg(res.svg, Math.round(doc.width * scale), Math.round(doc.height * scale), {
       carrierHint: prep.carrierHint,
+      straighten: wantStraighten,
+      stripHairlines: isColorStacked,
     });
     const prevHidden = new Set(doc.hiddenColors);
     const prevOverrides = new Map(doc.colorOverrides);
 
     doc.traceModel = model;
+    doc.usedSubpixel = usedSubpixel;
+    doc.usedVectorFree = usedVectorFree;
+    doc.nodeEditRev = 0;
+    doc.editedPathIds = new Set();
+    doc.focusNodePid = null;
+    if (doc.id === appState.activeId) appState.selectedNodes.clear();
     doc.svgEstCache = null;
     doc.brandPalette = prep.brandColors || [];
     doc.brandCarrier = prep.carrierHint || null;
@@ -976,13 +1149,13 @@ async function runTrace(doc, { forPreview = true, cancelPrevious = true, preserv
     } else if (preserveEdits) {
       doc.hiddenColors = new Set([...prevHidden].filter((c) => model.colors.some((m) => m.origColor === c)));
       doc.colorOverrides = new Map([...prevOverrides].filter(([c]) => model.colors.some((m) => m.origColor === c)));
-      if (doc.config.autoRemoveBg && doc.config.clustering !== 'bw' && !doc.config.gradientOutline && model.outerBgPathIds?.length) {
+      if (doc.config.autoRemoveBg && (usedVectorFree || (doc.config.clustering !== 'bw' && !doc.config.gradientOutline)) && model.outerBgPathIds?.length) {
         for (const pid of model.outerBgPathIds) doc.deletedIds.add(pid);
       }
     } else {
       doc.hiddenColors = new Set();
       doc.colorOverrides = new Map();
-      if (doc.config.autoRemoveBg && doc.config.clustering !== 'bw' && !doc.config.gradientOutline) {
+      if (doc.config.autoRemoveBg && (usedVectorFree || (doc.config.clustering !== 'bw' && !doc.config.gradientOutline))) {
         if (model.outerBgPathIds?.length) {
           for (const pid of model.outerBgPathIds) doc.deletedIds.add(pid);
         } else {
@@ -1052,7 +1225,7 @@ function renderVectorSvg() {
   const isEraser = appState.tool === 'eraser';
   const frag = document.createDocumentFragment();
 
-  if ((doc.config.clustering === 'bw' || doc.config.gradientOutline) && doc.config.autoRemoveBg === false && !isWire) {
+  if ((doc.config.clustering === 'bw' || doc.config.gradientOutline) && !model.hasOwnBg && doc.config.autoRemoveBg === false && !isWire) {
     const bgRect = document.createElementNS(SVG_NS, 'rect');
     bgRect.setAttribute('x', '0');
     bgRect.setAttribute('y', '0');
@@ -1139,24 +1312,39 @@ function renderRoiBoxes() {
   }
 }
 
+function updateNodeToolbar() {
+  const doc = activeDoc();
+  const hasSel = appState.view === 'nodes' && appState.selectedNodes.size > 0;
+  if (ui.btnNodeDelete) ui.btnNodeDelete.disabled = !hasSel;
+  if (ui.btnNodeStraighten) ui.btnNodeStraighten.disabled = !hasSel;
+  if (ui.btnNodeShowAll) ui.btnNodeShowAll.classList.toggle('hidden', doc?.focusNodePid == null);
+}
+
 function updateNodeOverlay() {
   const doc = activeDoc();
   const visible = Boolean(doc?.traceModel) && appState.view === 'nodes' && !appState.peekOrig;
   ui.layerNodes.classList.toggle('hidden', !visible);
   ui.nodeSubBar.classList.toggle('hidden', appState.view !== 'nodes');
+  updateNodeToolbar();
   if (!visible) return;
 
   const model = doc.traceModel;
-  const cacheKey = `${doc.id}|${doc.hiddenColors.size}|${doc.deletedIds.size}|${doc.soloColor || ''}|${model.paths.length}`;
+  const focusPid = doc.focusNodePid ?? null;
+  const cacheKey = `${doc.id}|${doc.hiddenColors.size}|${doc.deletedIds.size}|${doc.soloColor || ''}|${model.paths.length}|${doc.nodeEditRev || 0}|${focusPid ?? ''}`;
   if (!appState.lastNodeCache || appState.lastNodeCache.key !== cacheKey) {
     appState.lastNodeCache = {
       key: cacheKey,
-      data: extractNodeOverlay(model.paths, doc.hiddenColors, doc.deletedIds, doc.soloColor, 2600),
+      data: extractNodeOverlay(model.paths, doc.hiddenColors, doc.deletedIds, doc.soloColor, 2600, focusPid),
     };
   }
-  const { corners, smooths, handles, truncated } = appState.lastNodeCache.data;
+  const { corners, smooths, handles, truncated, anchorMap } = appState.lastNodeCache.data;
+  for (const k of Array.from(appState.selectedNodes)) {
+    if (!anchorMap.has(k)) appState.selectedNodes.delete(k);
+  }
+  updateNodeToolbar();
+
   ui.nodeTruncHint.classList.toggle('hidden', !truncated);
-  if (truncated) ui.nodeTruncHint.textContent = '仅显示前 2600 节点（可独显单色查看）';
+  if (truncated) ui.nodeTruncHint.textContent = '仅显示前 2600 点（点击任意色块可单独编辑）';
 
   const svg = ui.nodeSvg;
   svg.setAttribute('viewBox', `0 0 ${model.width} ${model.height}`);
@@ -1165,32 +1353,153 @@ function updateNodeOverlay() {
   // 保证锚点与手柄在任意缩放倍数下保持恒定屏幕像素大小
   const pxPerUnit = doc.zoom * (doc.width / model.width);
   const inv = 1 / Math.max(0.05, pxPerUnit);
-  const sw = (1.15 * inv).toFixed(3);
-  const sq = (6.2 * inv).toFixed(3);
-  const sqHalf = (3.1 * inv).toFixed(3);
-  const cr = (3.3 * inv).toFixed(3);
-  const hr = (2.1 * inv).toFixed(3);
+  const sw = (1.25 * inv).toFixed(3);
+  const sq = (6.4 * inv).toFixed(3);
+  const sqHalf = (3.2 * inv).toFixed(3);
+  const sqSel = (8.4 * inv).toFixed(3);
+  const sqSelHalf = (4.2 * inv).toFixed(3);
+  const cr = (3.5 * inv).toFixed(3);
+  const crSel = (4.8 * inv).toFixed(3);
+  const hr = (2.6 * inv).toFixed(3);
+  const hitR = (7.5 * inv).toFixed(3);
 
   const chunks = [];
   if (appState.showHandles && handles.length > 0) {
     const lineD = handles.map((h) => `M${h.ax.toFixed(2)},${h.ay.toFixed(2)}L${h.hx.toFixed(2)},${h.hy.toFixed(2)}`).join('');
-    chunks.push(`<path d="${lineD}" stroke="#d99b18" stroke-width="${(0.95 * inv).toFixed(3)}" fill="none" opacity="0.88"/>`);
-    const dots = handles.map((h) => `<circle cx="${h.hx.toFixed(2)}" cy="${h.hy.toFixed(2)}" r="${hr}"/>`).join('');
-    chunks.push(`<g fill="#ecb22e" stroke="#2b2a28" stroke-width="${(0.7 * inv).toFixed(3)}">${dots}</g>`);
+    chunks.push(`<path d="${lineD}" stroke="#d99b18" stroke-width="${(0.95 * inv).toFixed(3)}" fill="none" opacity="0.88" pointer-events="none"/>`);
+    const dots = handles
+      .map((h) => `<circle data-handle-key="${h.key}" cx="${h.hx.toFixed(2)}" cy="${h.hy.toFixed(2)}" r="${hr}"/>`)
+      .join('');
+    chunks.push(`<g fill="#ecb22e" stroke="#2b2a28" stroke-width="${(0.75 * inv).toFixed(3)}">${dots}</g>`);
   }
   if (corners.length > 0) {
-    const rects = corners
-      .map((pt) => `<rect x="${(pt.x - sqHalf).toFixed(2)}" y="${(pt.y - sqHalf).toFixed(2)}" width="${sq}" height="${sq}"/>`)
-      .join('');
-    chunks.push(`<g fill="#ffffff" stroke="#2c9f78" stroke-width="${sw}">${rects}</g>`);
+    const rects = [];
+    for (const pt of corners) {
+      const sel = appState.selectedNodes.has(pt.key);
+      if (sel) {
+        rects.push(`<rect data-node-key="${pt.key}" x="${(pt.x - sqSelHalf).toFixed(2)}" y="${(pt.y - sqSelHalf).toFixed(2)}" width="${sqSel}" height="${sqSel}" fill="#df4a38" stroke="#ffffff" stroke-width="${(1.5 * inv).toFixed(3)}"/>`);
+      } else {
+        rects.push(`<rect data-node-key="${pt.key}" x="${(pt.x - sqHalf).toFixed(2)}" y="${(pt.y - sqHalf).toFixed(2)}" width="${sq}" height="${sq}"/>`);
+      }
+    }
+    chunks.push(`<g fill="#ffffff" stroke="#2c9f78" stroke-width="${sw}">${rects.join('')}</g>`);
   }
   if (smooths.length > 0) {
-    const circs = smooths
-      .map((pt) => `<circle cx="${pt.x.toFixed(2)}" cy="${pt.y.toFixed(2)}" r="${cr}"/>`)
-      .join('');
-    chunks.push(`<g fill="#ffffff" stroke="#d99b18" stroke-width="${sw}">${circs}</g>`);
+    const circs = [];
+    for (const pt of smooths) {
+      const sel = appState.selectedNodes.has(pt.key);
+      if (sel) {
+        circs.push(`<circle data-node-key="${pt.key}" cx="${pt.x.toFixed(2)}" cy="${pt.y.toFixed(2)}" r="${crSel}" fill="#df4a38" stroke="#ffffff" stroke-width="${(1.5 * inv).toFixed(3)}"/>`);
+      } else {
+        circs.push(`<circle data-node-key="${pt.key}" cx="${pt.x.toFixed(2)}" cy="${pt.y.toFixed(2)}" r="${cr}"/>`);
+      }
+    }
+    chunks.push(`<g fill="#ffffff" stroke="#d99b18" stroke-width="${sw}">${circs.join('')}</g>`);
+  }
+  // 放大选中点/手柄隐形热区，高缩放下易于拖动
+  if (appState.selectedNodes.size > 0) {
+    const hits = [];
+    for (const k of appState.selectedNodes) {
+      const pt = anchorMap.get(k);
+      if (pt) hits.push(`<circle data-node-key="${pt.key}" cx="${pt.x.toFixed(2)}" cy="${pt.y.toFixed(2)}" r="${hitR}" fill="transparent"/>`);
+    }
+    if (appState.showHandles) {
+      for (const h of handles) {
+        if (appState.selectedNodes.has(h.anchorKey)) {
+          hits.push(`<circle data-handle-key="${h.key}" cx="${h.hx.toFixed(2)}" cy="${h.hy.toFixed(2)}" r="${(6.5 * inv).toFixed(3)}" fill="transparent"/>`);
+        }
+      }
+    }
+    if (hits.length) chunks.push(`<g>${hits.join('')}</g>`);
   }
   svg.innerHTML = chunks.join('');
+}
+
+function clientToModelPoint(doc, clientX, clientY) {
+  const r = ui.artboard.getBoundingClientRect();
+  return {
+    x: ((clientX - r.left) / Math.max(1, r.width)) * doc.traceModel.width,
+    y: ((clientY - r.top) / Math.max(1, r.height)) * doc.traceModel.height,
+  };
+}
+
+function deleteSelectedNodes(explicitKeys = null) {
+  const doc = activeDoc();
+  const model = doc?.traceModel;
+  const cache = appState.lastNodeCache?.data;
+  if (!doc || !model || !cache) return false;
+  const keys = explicitKeys ? Array.from(explicitKeys) : Array.from(appState.selectedNodes);
+  if (keys.length === 0) return false;
+  const byPid = new Map();
+  for (const k of keys) {
+    const a = cache.anchorMap.get(k);
+    if (!a) continue;
+    if (!byPid.has(a.pid)) byPid.set(a.pid, new Set());
+    byPid.get(a.pid).add(a.segIdx);
+  }
+  if (byPid.size === 0) return false;
+  for (const pid of byPid.keys()) doc.editedPathIds.add(pid);
+  pushTraceHistory(doc, 'nodes');
+  let removed = 0;
+  for (const [pid, siSet] of byPid.entries()) {
+    const p = model.paths.find((item) => item.id === pid);
+    if (!p) continue;
+    removed += siSet.size;
+    const alive = deletePathAnchors(p, siSet);
+    if (!alive) {
+      doc.deletedIds.add(pid);
+      if (doc.focusNodePid === pid) doc.focusNodePid = null;
+    }
+  }
+  appState.selectedNodes.clear();
+  doc.nodeEditRev = (doc.nodeEditRev || 0) + 1;
+  doc.svgEstCache = null;
+  appState.lastNodeCache = null;
+  renderVectorSvg();
+  updateNodeOverlay();
+  updateTelemetry();
+  renderBatchDock();
+  if (appState.tab === 'export') updateExportEstimate();
+  showToast(`已删除 ${removed} 个节点`, '', { undoable: true });
+  return true;
+}
+
+function straightenSelectedNodes() {
+  const doc = activeDoc();
+  const model = doc?.traceModel;
+  const cache = appState.lastNodeCache?.data;
+  if (!doc || !model || !cache || appState.selectedNodes.size === 0) return;
+  const byPid = new Map();
+  for (const k of appState.selectedNodes) {
+    const a = cache.anchorMap.get(k);
+    if (!a) continue;
+    if (!byPid.has(a.pid)) byPid.set(a.pid, []);
+    byPid.get(a.pid).push(a);
+  }
+  if (byPid.size === 0) return;
+  for (const pid of byPid.keys()) doc.editedPathIds.add(pid);
+  const preSnap = captureTraceSnapshot(doc, 'nodes');
+  let changed = 0;
+  for (const [pid, anchors] of byPid.entries()) {
+    const p = model.paths.find((item) => item.id === pid);
+    if (p) changed += straightenPathAnchors(p, anchors);
+  }
+  if (changed === 0) {
+    showToast('所选相邻线段已是直线');
+    return;
+  }
+  doc.undoStack.push(preSnap);
+  if (doc.undoStack.length > 40) doc.undoStack.shift();
+  doc.redoStack.length = 0;
+  updateUndoBtn();
+  doc.nodeEditRev = (doc.nodeEditRev || 0) + 1;
+  doc.svgEstCache = null;
+  appState.lastNodeCache = null;
+  renderVectorSvg();
+  updateNodeOverlay();
+  updateTelemetry();
+  renderBatchDock();
+  showToast(`已拉直 ${changed} 条曲线段`, '', { undoable: true });
 }
 
 function updateCanvasVisibility() {
@@ -1428,18 +1737,35 @@ function syncTraceControls() {
   const isCc = cfg.clustering === 'color-cluster' && !isGrad;
   const isPx = cfg.mode === 'pixel';
 
-  ui.rowHierarchical.classList.toggle('hidden', isBw || isGrad);
+  const activeEng = resolveTraceEngine(cfg);
+  const isVf = activeEng === 'vectorfree';
+  ui.rowHierarchical.classList.toggle('hidden', isBw || isGrad || isVf);
   ui.ctrlSimplify.classList.toggle('hidden', isPx);
-  ui.ctrlWatershed.classList.toggle('hidden', !isWs);
-  ui.ctrlColorPrecision.classList.toggle('hidden', !isCc);
-  ui.ctrlGradientStep.classList.toggle('hidden', !isCc);
+  ui.ctrlWatershed.classList.toggle('hidden', !isWs || isVf);
+  ui.ctrlColorPrecision.classList.toggle('hidden', !isCc || isVf);
+  ui.ctrlGradientStep.classList.toggle('hidden', !isCc || isVf);
   ui.ctrlGradientBias.classList.toggle('hidden', !isGrad);
   ui.ctrlBrandBox.classList.toggle('hidden', !isBrand);
   ui.ctrlBwAdaptive.classList.toggle('hidden', !isBw);
-  ui.ctrlThreshold.classList.toggle('hidden', !isBw || cfg.adaptive);
+  ui.ctrlThreshold.classList.toggle('hidden', !isBw || cfg.adaptive || isVf);
   ui.ctrlAdaptiveT.classList.toggle('hidden', !isBw || !cfg.adaptive);
   ui.ctrlMaxColors.classList.toggle('hidden', isBw || isGrad || isBrand);
 
+  if (ui.grpEngine) {
+    syncKeyGroup(ui.grpEngine, activeEng);
+    const vfBtn = ui.grpEngine.querySelector('[data-val="vectorfree"]');
+    if (vfBtn) {
+      vfBtn.style.opacity = appState.hasVectorFree ? '' : '0.48';
+      vfBtn.title = appState.hasVectorFree
+        ? '旧版 0.3.13 同款 VectorFree 0.5.0 原图精度引擎'
+        : '当前平台未内置 vectorfree-cli（Windows 版已内置并默认启用；macOS 可放入 Resources/bin/vectorfree-cli）';
+    }
+  }
+  if (ui.engineCardMeta) {
+    ui.engineCardMeta.textContent = activeEng === 'vectorfree'
+      ? 'VECTORFREE 0.5'
+      : (activeEng === 'subpixel' ? '亚像素高精度' : 'VTRACER 1.0');
+  }
   const cLabel = isGrad ? '渐变取轮廓' : isBrand ? '品牌色板' : isWs ? '分水岭' : isCc ? '聚类' : '黑白';
   const mLabel = isPx ? '像素' : cfg.mode === 'polygon' ? '折线' : '样条';
   ui.detailModeHint.textContent = `${cLabel} · ${mLabel}`;
@@ -1469,6 +1795,8 @@ function syncTraceControls() {
   ui.valAdaptiveT.textContent = `${cfg.adaptiveT}%`;
   ui.inpSpeckle.value = String(cfg.filterSpeckle);
   ui.valSpeckle.textContent = `${cfg.filterSpeckle} px`;
+  ui.ctrlStraighten?.classList.toggle('hidden', cfg.mode !== 'spline');
+  if (ui.togStraighten) setToggle(ui.togStraighten, cfg.straightenLines !== false);
 
   setToggle(ui.togMaxColors, cfg.useMaxColors && !cfg.usePalette);
   ui.valMaxColors.textContent = String(cfg.maxColors);
@@ -1727,7 +2055,7 @@ function renderFixedSwatches() {
 function syncExportControls() {
   const doc = activeDoc();
   const opts = doc?.exportOpts || {
-    format: 'grouped-svg',
+    format: 'pdf',
     unit: 'mm',
     widthVal: 84,
     heightVal: 84,
@@ -1781,7 +2109,8 @@ function estimateDocSvgBytes(doc, opts) {
     opts.format, opts.unit, opts.widthVal, opts.heightVal, opts.precision,
     opts.includeViewBox ? 1 : 0, opts.groupByColor ? 1 : 0, opts.compoundByColor ? 1 : 0,
     doc.config.autoRemoveBg ? 1 : 0, doc.config.clustering, doc.config.gradientOutline ? 1 : 0,
-    doc.config.hierarchical, doc.deletedIds.size,
+    doc.config.hierarchical, doc.deletedIds.size, doc.nodeEditRev || 0,
+    doc.config.straightenLines !== false ? 1 : 0,
     Array.from(doc.hiddenColors).join(','),
     Array.from(doc.colorOverrides.entries()).map(([k, v]) => `${k}:${v}`).join(','),
   ].join('|');
@@ -1900,6 +2229,13 @@ function updateSoloBar() {
 
 // ==================== 描摹历史栈（上一步 / 下一步）与清理 ====================
 function captureTraceSnapshot(doc, kind = 'edits') {
+  const editedPaths = [];
+  if (doc.traceModel && doc.editedPathIds?.size) {
+    for (const pid of doc.editedPathIds) {
+      const p = doc.traceModel.paths.find((item) => item.id === pid);
+      if (p) editedPaths.push([pid, p.segs.map((s) => ({ ...s }))]);
+    }
+  }
   return {
     kind,
     config: structuredClone(doc.config),
@@ -1909,6 +2245,8 @@ function captureTraceSnapshot(doc, kind = 'edits') {
     colorOverrides: Array.from(doc.colorOverrides.entries()),
     deletedIds: Array.from(doc.deletedIds),
     soloColor: doc.soloColor,
+    editedPaths,
+    editedPathIds: Array.from(doc.editedPathIds || []),
   };
 }
 
@@ -1921,6 +2259,7 @@ function pushTraceHistory(doc, kind = 'edits') {
 }
 
 function restoreTraceSnapshot(doc, snap, needRetrace) {
+  const prevStraighten = doc.config.straightenLines !== false;
   doc.config = structuredClone(snap.config);
   doc.sampleBox = snap.sampleBox ? { ...snap.sampleBox } : null;
   doc.targetBox = snap.targetBox ? { ...snap.targetBox } : null;
@@ -1928,6 +2267,24 @@ function restoreTraceSnapshot(doc, snap, needRetrace) {
   doc.colorOverrides = new Map(snap.colorOverrides);
   doc.deletedIds = new Set(snap.deletedIds);
   doc.soloColor = snap.soloColor;
+  if (!needRetrace && doc.traceModel) {
+    doc.editedPathIds = new Set(snap.editedPathIds || []);
+    if (Array.isArray(snap.editedPaths)) {
+      for (const [pid, segs] of snap.editedPaths) {
+        const p = doc.traceModel.paths.find((item) => item.id === pid);
+        if (p) {
+          p.segs = segs.map((s) => ({ ...s }));
+          rebuildPathGeometry(p, 2);
+        }
+      }
+    }
+    const nextStraighten = doc.config.straightenLines !== false;
+    if (prevStraighten !== nextStraighten && doc.config.mode === 'spline') {
+      applyStraightenToModel(doc.traceModel, nextStraighten, doc.editedPathIds);
+    }
+    doc.nodeEditRev = (doc.nodeEditRev || 0) + 1;
+  }
+  appState.selectedNodes.clear();
   doc.svgEstCache = null;
   appState.lastNodeCache = null;
   syncTraceControls();
@@ -1950,6 +2307,7 @@ function restoreTraceSnapshot(doc, snap, needRetrace) {
     renderMiniPalette();
     updateTelemetry();
     updateQuickBgLed();
+    renderBatchDock();
   }
   updateUndoBtn();
 }
@@ -1979,7 +2337,7 @@ function toggleQuickRemoveBg() {
   const doc = activeDoc();
   const model = doc?.traceModel;
   if (!doc) return;
-  if (doc.config.clustering === 'bw' || doc.config.gradientOutline) {
+  if ((doc.config.clustering === 'bw' || doc.config.gradientOutline) && !model?.hasOwnBg) {
     pushTraceHistory(doc, 'edits');
     doc.config.autoRemoveBg = !doc.config.autoRemoveBg;
     syncTraceControls();
@@ -2052,6 +2410,10 @@ async function ensureFullResModel(doc) {
     clearTimeout(debounceTimer);
     debounceTimer = null;
   }
+  // 若用户在节点视图手工编辑过路径，导出直接沿用当前矢量几何（避免全分辨率重描覆盖手调结果）
+  if (doc.editedPathIds?.size > 0 && doc.traceModel && !doc.stale) {
+    return doc.traceModel;
+  }
   if (!doc.traceModel || doc.stale || doc.previewScale < 1) {
     showToast(doc.stale ? '正在按最新参数重新描摹…' : '正在以原图全分辨率生成…', `${doc.width} × ${doc.height} px`, { duration: 4000 });
     await runTrace(doc, { forPreview: false, cancelPrevious: false, preserveEdits: Boolean(doc.traceModel && !doc.stale) });
@@ -2088,8 +2450,17 @@ async function handleExportSingle() {
   try {
     if (opts.format === 'pdf') {
       const payload = buildVectorPdfPayload(model, doc, opts);
+      if (bridge.isWindows()) {
+        payload.svgFallback = buildExportSvg(model, doc, { ...opts, format: 'grouped-svg' });
+      }
       const res = await bridge.saveVectorPdf(`${baseName}.pdf`, payload);
-      if (res?.saved) showToast('真矢量 PDF 导出成功', `${baseName}.pdf · ${payload.paths.length} 条路径`);
+      if (res?.saved) {
+        if (res.format === 'svg') {
+          showToast('SVG 导出成功', `${baseName}.svg · 按颜色分组`);
+        } else {
+          showToast('真矢量 PDF 导出成功', `${baseName}.pdf · ${payload.paths.length} 条路径`);
+        }
+      }
       return;
     }
 
@@ -2244,6 +2615,24 @@ function bindEvents() {
     ui.togDimFill.classList.toggle('on', appState.dimFillInNodes);
     renderVectorSvg();
   });
+  ui.btnNodeDelete?.addEventListener('click', () => deleteSelectedNodes());
+  ui.btnNodeStraighten?.addEventListener('click', straightenSelectedNodes);
+  ui.btnNodeShowAll?.addEventListener('click', () => {
+    const doc = activeDoc();
+    if (!doc) return;
+    doc.focusNodePid = null;
+    appState.selectedNodes.clear();
+    appState.lastNodeCache = null;
+    updateNodeOverlay();
+  });
+  ui.nodeSvg.addEventListener('dblclick', (e) => {
+    if (appState.view !== 'nodes') return;
+    const nodeEl = e.target.closest?.('[data-node-key]');
+    if (!nodeEl) return;
+    e.preventDefault();
+    e.stopPropagation();
+    deleteSelectedNodes([nodeEl.dataset.nodeKey]);
+  });
   ui.btnExitSolo.addEventListener('click', () => {
     const doc = activeDoc();
     if (!doc) return;
@@ -2284,7 +2673,7 @@ function bindEvents() {
     if (!doc) return;
     e.preventDefault();
     if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
-      const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0028));
+      const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.004 : 0.00093));
       zoomAtPoint(doc.zoom * factor, e.clientX, e.clientY, e.target);
     } else {
       doc.panX -= e.deltaX;
@@ -2374,6 +2763,131 @@ function bindEvents() {
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
       return;
+    }
+
+    // 1B. 节点视图（6 节点）：选中/拖动锚点与贝塞尔手柄（Alt 断开平滑切线）；超量截断时点路径可单独聚焦
+    if (appState.view === 'nodes' && !appState.spaceDown && e.button === 0 && doc.traceModel) {
+      const cache = appState.lastNodeCache?.data;
+      const handleEl = e.target.closest?.('[data-handle-key]');
+      if (handleEl && cache) {
+        const h = cache.handleMap.get(handleEl.dataset.handleKey);
+        const pathObj = h ? doc.traceModel.paths.find((p) => p.id === h.pid) : null;
+        if (h && pathObj) {
+          e.preventDefault();
+          e.stopPropagation();
+          appState.selectedNodes = new Set([h.anchorKey]);
+          doc.editedPathIds.add(pathObj.id);
+          const preSnap = captureTraceSnapshot(doc, 'nodes');
+          let moved = false;
+          const livePath = ui.vecSvg.querySelector(`path[data-pid="${pathObj.id}"]`);
+          const onMove = (ev) => {
+            moved = true;
+            const pt = clientToModelPoint(doc, ev.clientX, ev.clientY);
+            movePathHandle(pathObj, h, pt.x, pt.y, { breakTangent: ev.altKey });
+            if (livePath) livePath.setAttribute('d', pathObj.rawD);
+            doc.nodeEditRev = (doc.nodeEditRev || 0) + 1;
+            appState.lastNodeCache = null;
+            updateNodeOverlay();
+          };
+          const onUp = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            if (moved) {
+              doc.undoStack.push(preSnap);
+              if (doc.undoStack.length > 40) doc.undoStack.shift();
+              doc.redoStack.length = 0;
+              updateUndoBtn();
+              doc.svgEstCache = null;
+              updateTelemetry();
+              renderBatchDock();
+            }
+          };
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
+          return;
+        }
+      }
+      const nodeEl = e.target.closest?.('[data-node-key]');
+      if (nodeEl && cache) {
+        const key = nodeEl.dataset.nodeKey;
+        const anchor = cache.anchorMap.get(key);
+        const pathObj = anchor ? doc.traceModel.paths.find((p) => p.id === anchor.pid) : null;
+        if (anchor && pathObj) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.shiftKey) {
+            if (appState.selectedNodes.has(key)) appState.selectedNodes.delete(key);
+            else appState.selectedNodes.add(key);
+            updateNodeOverlay();
+            return;
+          }
+          if (!appState.selectedNodes.has(key)) {
+            appState.selectedNodes = new Set([key]);
+            updateNodeOverlay();
+          }
+          const dragAnchors = Array.from(appState.selectedNodes)
+            .map((k) => {
+              const a = cache.anchorMap.get(k);
+              const po = a ? doc.traceModel.paths.find((p) => p.id === a.pid) : null;
+              return a && po ? { a, po, x0: a.x, y0: a.y } : null;
+            })
+            .filter(Boolean);
+          for (const d of dragAnchors) doc.editedPathIds.add(d.po.id);
+          const preSnap = captureTraceSnapshot(doc, 'nodes');
+          const p0 = clientToModelPoint(doc, e.clientX, e.clientY);
+          const sx = e.clientX, sy = e.clientY;
+          let moved = false;
+          const onMove = (ev) => {
+            if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 2) return;
+            moved = true;
+            const pt = clientToModelPoint(doc, ev.clientX, ev.clientY);
+            const dx = pt.x - p0.x;
+            const dy = pt.y - p0.y;
+            const touched = new Set();
+            for (const d of dragAnchors) {
+              movePathAnchor(d.po, d.a, d.x0 + dx, d.y0 + dy);
+              touched.add(d.po);
+            }
+            for (const po of touched) {
+              const el = ui.vecSvg.querySelector(`path[data-pid="${po.id}"]`);
+              if (el) el.setAttribute('d', po.rawD);
+            }
+            doc.nodeEditRev = (doc.nodeEditRev || 0) + 1;
+            appState.lastNodeCache = null;
+            updateNodeOverlay();
+          };
+          const onUp = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            if (moved) {
+              doc.undoStack.push(preSnap);
+              if (doc.undoStack.length > 40) doc.undoStack.shift();
+              doc.redoStack.length = 0;
+              updateUndoBtn();
+              doc.svgEstCache = null;
+              updateTelemetry();
+              renderBatchDock();
+            }
+          };
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
+          return;
+        }
+      }
+      const clickedPath = e.target.closest?.('#vecSvg path');
+      if (clickedPath && cache?.truncated && doc.focusNodePid == null) {
+        const pid = Number(clickedPath.dataset.pid);
+        if (pid > 0) {
+          doc.focusNodePid = pid;
+          appState.selectedNodes.clear();
+          appState.lastNodeCache = null;
+          updateNodeOverlay();
+          return;
+        }
+      } else if (appState.selectedNodes.size > 0 && !e.shiftKey) {
+        appState.selectedNodes.clear();
+        updateNodeOverlay();
+      }
     }
 
     // 2. 吸管取色 / 橡皮擦删路径
@@ -2596,6 +3110,25 @@ function bindEvents() {
   ui.btnRestoreOrigSize.addEventListener('click', restoreDocOrigSize);
 
   // 引擎键帽组
+  if (ui.grpEngine) {
+    bindKeyGroup(ui.grpEngine, (val) => {
+      const doc = activeDoc();
+      if (val === 'vectorfree' && !appState.hasVectorFree) {
+        showToast('当前端未内置 VectorFree', 'Windows 版已内置并默认启用；macOS 端默认使用亚像素引擎');
+        syncTraceControls();
+        return;
+      }
+      if (!doc || doc.config.engine === val) return;
+      pushTraceHistory(doc, 'config');
+      doc.config.engine = val;
+      if (val === 'vectorfree') {
+        if (doc.config.mode === 'pixel') doc.config.mode = 'spline';
+        if (doc.config.clustering === 'bw' && doc.config.adaptive) doc.config.adaptive = false;
+      }
+      syncTraceControls();
+      scheduleTrace(40);
+    });
+  }
   bindKeyGroup(ui.grpClustering, (val) => {
     const doc = activeDoc();
     if (!doc) return;
@@ -2737,6 +3270,28 @@ function bindEvents() {
   });
   ui.miniPaletteRow.addEventListener('click', () => setTab('palette'));
 
+  ui.togStraighten?.addEventListener('click', () => {
+    const doc = activeDoc();
+    if (!doc) return;
+    pushTraceHistory(doc, 'edits');
+    doc.config.straightenLines = doc.config.straightenLines === false;
+    syncTraceControls();
+    if (doc.traceModel && doc.config.mode === 'spline') {
+      if (doc.usedSubpixel || doc.usedVectorFree) {
+        scheduleTrace(doc.usedVectorFree ? 120 : 0);
+        return;
+      }
+      applyStraightenToModel(doc.traceModel, doc.config.straightenLines !== false, doc.editedPathIds);
+      doc.nodeEditRev = (doc.nodeEditRev || 0) + 1;
+      doc.svgEstCache = null;
+      appState.lastNodeCache = null;
+      renderVectorSvg();
+      updateNodeOverlay();
+      updateTelemetry();
+      renderBatchDock();
+      if (appState.tab === 'export') updateExportEstimate();
+    }
+  });
   ui.togDefringe?.addEventListener('click', () => {
     const doc = activeDoc();
     if (!doc) return;
@@ -2777,7 +3332,7 @@ function bindEvents() {
     doc.config.autoRemoveBg = !doc.config.autoRemoveBg;
     syncTraceControls();
     if (doc.traceModel) {
-      if (doc.config.clustering !== 'bw' && !doc.config.gradientOutline) {
+      if (doc.traceModel.hasOwnBg || (doc.config.clustering !== 'bw' && !doc.config.gradientOutline)) {
         if (doc.traceModel.outerBgPathIds?.length) {
           for (const pid of doc.traceModel.outerBgPathIds) {
             if (doc.config.autoRemoveBg) doc.deletedIds.add(pid);
@@ -3100,6 +3655,13 @@ function bindEvents() {
 
   // 全局拖拽导入（支持文件、浏览器 <img> HTML、data:image、远程图片 URL）
   let dragDepth = 0;
+  let lastDragPoint = null;
+  const readDragPoint = (e) => {
+    if (Number.isFinite(e.clientX) && Number.isFinite(e.clientY) && (e.clientX !== 0 || e.clientY !== 0)) {
+      lastDragPoint = { x: e.clientX, y: e.clientY };
+    }
+    return lastDragPoint;
+  };
   const hasDroppablePayload = (dt) => {
     if (!dt?.types) return false;
     const ts = Array.from(dt.types);
@@ -3109,7 +3671,8 @@ function bindEvents() {
     if (bridge.isMac()) return; // macOS 原生 UniversalDropWebView 已接管；Windows WebView2 走 HTML5 drop
     if (hasDroppablePayload(e.dataTransfer)) {
       dragDepth++;
-      if (appState.workspace === 'collage') collage?.setDropOverlay(true, { x: e.clientX, y: e.clientY });
+      const pt = readDragPoint(e);
+      if (appState.workspace === 'collage') collage?.setDropOverlay(true, pt);
       else ui.dropOverlay.classList.remove('hidden');
     }
   });
@@ -3117,7 +3680,7 @@ function bindEvents() {
     if (hasDroppablePayload(e.dataTransfer)) {
       e.preventDefault();
       if (!bridge.isMac() && appState.workspace === 'collage') {
-        collage?.setDropOverlay(true, { x: e.clientX, y: e.clientY });
+        collage?.setDropOverlay(true, readDragPoint(e));
       }
     }
   });
@@ -3125,6 +3688,7 @@ function bindEvents() {
     if (bridge.isMac()) return;
     dragDepth = Math.max(0, dragDepth - 1);
     if (dragDepth === 0) {
+      lastDragPoint = null;
       ui.dropOverlay.classList.add('hidden');
       collage?.setDropOverlay(false, null);
     }
@@ -3133,10 +3697,12 @@ function bindEvents() {
     if (bridge.isMac()) { e.preventDefault(); return; }
     if (!hasDroppablePayload(e.dataTransfer)) return;
     e.preventDefault();
+    const dropPoint = readDragPoint(e);
     dragDepth = 0;
+    lastDragPoint = null;
     ui.dropOverlay.classList.add('hidden');
     collage?.setDropOverlay(false, null);
-    await handleDataTransferImport(e.dataTransfer, { dropPoint: { x: e.clientX, y: e.clientY } });
+    await handleDataTransferImport(e.dataTransfer, { dropPoint });
   });
 
   // ⌘V 粘贴图片（macOS 原生壳通过 menuPaste 全面接管；此处处理浏览器端及 HTML/URL 粘贴）
@@ -3228,7 +3794,17 @@ function bindEvents() {
     else if (e.key === '6') setView('nodes');
     else if (e.key === 'Escape') {
       if (appState.roiDrawMode) setRoiDrawMode(null);
+      if (appState.view === 'nodes' && (appState.selectedNodes.size > 0 || activeDoc()?.focusNodePid != null)) {
+        appState.selectedNodes.clear();
+        if (activeDoc()) activeDoc().focusNodePid = null;
+        appState.lastNodeCache = null;
+        updateNodeOverlay();
+      }
       ui.savePresetBar.classList.add('hidden');
+    }
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && appState.view === 'nodes' && appState.selectedNodes.size > 0) {
+      e.preventDefault();
+      deleteSelectedNodes();
     }
     else if (e.key.toLowerCase() === 'a') setTool('split');
     else if (e.key.toLowerCase() === 'n') setTool('nodes');
@@ -3297,7 +3873,7 @@ async function handleDataTransferImport(dt, { silentEmpty = false, dropPoint = n
     }
   }
   if (directFiles.length > 0) {
-    if (inCol) await collage?.importBrowserFiles(directFiles);
+    if (inCol) await collage?.importBrowserFiles(directFiles, dropPoint);
     else await ingestBrowserFiles(directFiles);
     return true;
   }

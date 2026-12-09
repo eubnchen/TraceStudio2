@@ -1,5 +1,10 @@
 # Third-Party Open Source Notices
 
+## VectorFree (`v0.5.0`)
+- **Upstream**: https://github.com/zavants/VectorFree/tree/v0.5.0
+- **License**: Dual-licensed under MIT License and Apache License, Version 2.0 (see `licenses/vectorfree/LICENSE-MIT` and `licenses/vectorfree/LICENSE-APACHE`)
+- **Usage**: Bundled unmodified as the local vectorization engine CLI (`vectorfree-cli.exe` on Windows x64; optional `vectorfree-cli` on macOS when present).
+
 ## VTracer (`v1.0.0`)
 - **Upstream**: https://github.com/visioncortex/vtracer
 - **Author**: visioncortex

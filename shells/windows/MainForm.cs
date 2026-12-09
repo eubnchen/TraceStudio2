@@ -58,6 +58,7 @@ internal sealed class MainForm : Form
     private readonly string _appDir;
     private readonly string _webDir;
     private readonly string _vtracerExe;
+    private readonly string _vectorFreeExe;
     private readonly string _stateDir;
     private readonly WebView2 _webView = new() { Dock = DockStyle.Fill };
 
@@ -75,11 +76,12 @@ internal sealed class MainForm : Form
         _appDir = AppContext.BaseDirectory;
         _webDir = Path.Combine(_appDir, "web");
         _vtracerExe = Path.Combine(_appDir, "bin", "vtracer.exe");
+        _vectorFreeExe = Path.Combine(_appDir, "bin", "vectorfree-cli.exe");
         _stateDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "TraceStudio");
+            "TraceStudio2");
 
-        Text = "描摹工作台 TraceStudio";
+        Text = "描摹工作台 TraceStudio2";
         Width = 1440;
         Height = 900;
         MinimumSize = new Size(1040, 680);
@@ -109,8 +111,8 @@ internal sealed class MainForm : Form
         if (!Directory.Exists(_webDir) || !File.Exists(Path.Combine(_webDir, "index.html")))
         {
             MessageBox.Show(
-                $"缺少前端资源目录：\n{_webDir}\n\n请保持 TraceStudio.exe、WebView2Loader.dll、bin 与 web 文件夹在同一目录内。",
-                "描摹工作台 TraceStudio",
+                $"缺少前端资源目录：\n{_webDir}\n\n请保持 TraceStudio2.exe、WebView2Loader.dll、bin 与 web 文件夹在同一目录内。",
+                "描摹工作台 TraceStudio2",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
             Close();
@@ -119,7 +121,7 @@ internal sealed class MainForm : Form
 
         string userData = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "TraceStudio",
+            "TraceStudio2",
             "WebView2");
         Directory.CreateDirectory(userData);
 
@@ -341,14 +343,18 @@ internal sealed class MainForm : Form
                     break;
 
                 case "getInfo":
+                {
+                    bool hasVf = File.Exists(_vectorFreeExe);
                     ResolveJS(id, true, new
                     {
                         platform = "windows",
-                        engine = "VTracer 1.0",
+                        engine = hasVf ? "VectorFree 0.5.0" : "VTracer 1.0",
+                        hasVectorFree = hasVf,
                         arch = "x64",
                         version = AppVersion,
                     });
                     break;
+                }
 
                 case "syncTheme":
                 {
@@ -460,6 +466,58 @@ internal sealed class MainForm : Form
                     break;
                 }
 
+                case "saveMultiFile":
+                {
+                    string baseName = data.TryGetProperty("baseName", out var bnEl) ? (bnEl.GetString() ?? "collage") : "collage";
+                    string defaultExt = data.TryGetProperty("defaultExt", out var deEl) ? (deEl.GetString() ?? "jpg").ToLowerInvariant() : "jpg";
+                    var list = new List<(string ext, string label, string pattern, bool isBase64, string content)>();
+                    if (data.TryGetProperty("choices", out var chEl) && chEl.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var item in chEl.EnumerateArray())
+                        {
+                            string ce = item.TryGetProperty("ext", out var x) ? (x.GetString() ?? "").ToLowerInvariant() : "";
+                            string cl = item.TryGetProperty("label", out var l) ? (l.GetString() ?? ce.ToUpperInvariant()) : ce.ToUpperInvariant();
+                            string cp = item.TryGetProperty("pattern", out var p) ? (p.GetString() ?? $"*.{ce}") : $"*.{ce}";
+                            bool cb = item.TryGetProperty("isBase64", out var b) && b.GetBoolean();
+                            string cc = item.TryGetProperty("content", out var c) ? (c.GetString() ?? "") : "";
+                            if (!string.IsNullOrEmpty(ce)) list.Add((ce, cl, cp, cb, cc));
+                        }
+                    }
+                    if (list.Count == 0) { ResolveJS(id, false, "没有可导出的格式"); break; }
+                    int defIdx = Math.Max(0, list.FindIndex(x => x.ext == defaultExt));
+                    var filterParts = list.Select(x => $"{x.label}|{x.pattern}").Append("所有文件|*.*");
+                    using var dlg = new SaveFileDialog
+                    {
+                        Title = "导出拼图",
+                        FileName = SanitizeFileName($"{baseName}.{list[defIdx].ext}"),
+                        DefaultExt = list[defIdx].ext,
+                        Filter = string.Join("|", filterParts),
+                        FilterIndex = defIdx + 1,
+                        AddExtension = true,
+                    };
+                    if (dlg.ShowDialog(this) == DialogResult.OK)
+                    {
+                        string typedExt = Path.GetExtension(dlg.FileName).TrimStart('.').ToLowerInvariant();
+                        if (typedExt == "jpeg") typedExt = "jpg";
+                        int matchIdx = !string.IsNullOrEmpty(typedExt) ? list.FindIndex(x => x.ext == typedExt) : -1;
+                        int pickIdx = matchIdx >= 0 ? matchIdx : (dlg.FilterIndex >= 1 && dlg.FilterIndex <= list.Count ? dlg.FilterIndex - 1 : defIdx);
+                        var chosen = list[pickIdx];
+                        string outPath = dlg.FileName;
+                        if (matchIdx < 0)
+                            outPath = string.IsNullOrEmpty(typedExt) ? $"{outPath}.{chosen.ext}" : Path.ChangeExtension(outPath, "." + chosen.ext);
+                        if (chosen.isBase64)
+                            await File.WriteAllBytesAsync(outPath, Convert.FromBase64String(chosen.content));
+                        else
+                            await File.WriteAllTextAsync(outPath, chosen.content, new UTF8Encoding(false));
+                        ResolveJS(id, true, new { saved = true, path = outPath, ext = chosen.ext });
+                    }
+                    else
+                    {
+                        ResolveJS(id, true, new { saved = false });
+                    }
+                    break;
+                }
+
                 case "saveVectorPdf":
                 {
                     string defaultName = data.TryGetProperty("defaultName", out var nEl) ? (nEl.GetString() ?? "output.pdf") : "output.pdf";
@@ -468,19 +526,34 @@ internal sealed class MainForm : Form
                     double vbW = data.TryGetProperty("viewBoxW", out var vwEl) ? vwEl.GetDouble() : 100;
                     double vbH = data.TryGetProperty("viewBoxH", out var vhEl) ? vhEl.GetDouble() : 100;
                     var pathsEl = data.TryGetProperty("paths", out var pEl) ? pEl : default;
+                    string? svgFallback = data.TryGetProperty("svgFallback", out var sfEl) ? sfEl.GetString() : null;
+                    bool hasSvgAlt = !string.IsNullOrEmpty(svgFallback);
 
                     using var dlg = new SaveFileDialog
                     {
-                        Title = "导出真矢量 PDF",
+                        Title = "导出矢量文件",
                         FileName = SanitizeFileName(defaultName),
                         DefaultExt = "pdf",
-                        Filter = "PDF 矢量文档 (*.pdf)|*.pdf|所有文件|*.*",
+                        Filter = hasSvgAlt
+                            ? "PDF 矢量文档 (*.pdf)|*.pdf|按颜色分组的 SVG (*.svg)|*.svg|所有文件|*.*"
+                            : "PDF 矢量文档 (*.pdf)|*.pdf|所有文件|*.*",
+                        FilterIndex = 1,
                     };
                     if (dlg.ShowDialog(this) == DialogResult.OK)
                     {
-                        string title = Path.GetFileNameWithoutExtension(dlg.FileName);
-                        PdfVectorWriter.Write(dlg.FileName, widthPt, heightPt, vbW, vbH, pathsEl, title);
-                        ResolveJS(id, true, new { saved = true, path = dlg.FileName });
+                        string chosenExt = Path.GetExtension(dlg.FileName).ToLowerInvariant();
+                        if (hasSvgAlt && (chosenExt == ".svg" || (dlg.FilterIndex == 2 && chosenExt != ".pdf")))
+                        {
+                            string outSvg = chosenExt == ".svg" ? dlg.FileName : Path.ChangeExtension(dlg.FileName, ".svg");
+                            await File.WriteAllTextAsync(outSvg, svgFallback!, new UTF8Encoding(false));
+                            ResolveJS(id, true, new { saved = true, path = outSvg, format = "svg" });
+                        }
+                        else
+                        {
+                            string title = Path.GetFileNameWithoutExtension(dlg.FileName);
+                            PdfVectorWriter.Write(dlg.FileName, widthPt, heightPt, vbW, vbH, pathsEl, title);
+                            ResolveJS(id, true, new { saved = true, path = dlg.FileName, format = "pdf" });
+                        }
                     }
                     else
                     {
@@ -559,8 +632,13 @@ internal sealed class MainForm : Form
 
     private async Task<(string svg, int elapsedMs)> RunVTracerAsync(string base64, JsonElement opts, bool cancelPrev)
     {
-        if (!File.Exists(_vtracerExe))
-            throw new FileNotFoundException($"找不到 VTracer 引擎：{_vtracerExe}");
+        bool useVf = opts.ValueKind == JsonValueKind.Object
+            && opts.TryGetProperty("engine", out var engEl)
+            && string.Equals(engEl.GetString(), "vectorfree", StringComparison.OrdinalIgnoreCase)
+            && File.Exists(_vectorFreeExe);
+        string exePath = useVf ? _vectorFreeExe : _vtracerExe;
+        if (!File.Exists(exePath))
+            throw new FileNotFoundException($"找不到描摹引擎：{exePath}");
 
         CancellationTokenSource cts = new(TraceTimeoutMs);
         bool externalCancel = false;
@@ -572,8 +650,9 @@ internal sealed class MainForm : Form
 
         byte[] imgBytes = Convert.FromBase64String(base64);
         string ext = DetectExtByMagic(imgBytes) ?? "png";
-        string tmpDir = Path.Combine(Path.GetTempPath(), "TraceStudio_" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tmpDir);
+        string tmpDir = Path.Combine(Path.GetTempPath(), "TraceStudio2_" + Guid.NewGuid().ToString("N"));
+        string outDir = Path.Combine(tmpDir, "out");
+        Directory.CreateDirectory(outDir);
         string inPath = Path.Combine(tmpDir, "input." + ext);
         string outPath = Path.Combine(tmpDir, "output.svg");
         Process? proc = null;
@@ -583,18 +662,26 @@ internal sealed class MainForm : Form
             await File.WriteAllBytesAsync(inPath, imgBytes, cts.Token);
             var psi = new ProcessStartInfo
             {
-                FileName = _vtracerExe,
+                FileName = exePath,
+                WorkingDirectory = outDir,
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardError = true,
-                RedirectStandardOutput = false,
+                RedirectStandardOutput = useVf,
             };
-            psi.ArgumentList.Add(inPath);
-            psi.ArgumentList.Add(outPath);
-            AppendCliArgs(psi.ArgumentList, opts);
+            if (useVf)
+            {
+                AppendVectorFreeArgs(psi.ArgumentList, inPath, outDir, opts);
+            }
+            else
+            {
+                psi.ArgumentList.Add(inPath);
+                psi.ArgumentList.Add(outPath);
+                AppendCliArgs(psi.ArgumentList, opts);
+            }
 
             var sw = Stopwatch.StartNew();
-            proc = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 vtracer.exe");
+            proc = Process.Start(psi) ?? throw new InvalidOperationException($"无法启动 {Path.GetFileName(exePath)}");
             if (cancelPrev)
             {
                 lock (_traceLock)
@@ -614,7 +701,9 @@ internal sealed class MainForm : Form
                 try { if (proc is { HasExited: false }) proc.Kill(entireProcessTree: true); } catch { }
             });
 
+            Task<string>? stdoutTask = useVf ? proc.StandardOutput.ReadToEndAsync(cts.Token) : null;
             string stderr = await proc.StandardError.ReadToEndAsync(cts.Token);
+            string stdout = stdoutTask != null ? await stdoutTask : "";
             await proc.WaitForExitAsync(cts.Token);
             sw.Stop();
 
@@ -625,10 +714,19 @@ internal sealed class MainForm : Form
                 throw new TimeoutException("描摹超时（超过 120 秒），请先缩小图像尺寸或调高碎斑过滤");
             }
 
-            if (proc.ExitCode != 0 || !File.Exists(outPath))
-                throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? $"VTracer 退出码 {proc.ExitCode}" : stderr.Trim());
+            string finalSvgPath = outPath;
+            if (useVf)
+            {
+                var found = Directory.GetFiles(outDir, "*.svg", SearchOption.AllDirectories);
+                finalSvgPath = found.FirstOrDefault() ?? "";
+            }
+            if (proc.ExitCode != 0 || string.IsNullOrEmpty(finalSvgPath) || !File.Exists(finalSvgPath))
+            {
+                string detail = string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim();
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(detail) ? $"{Path.GetFileName(exePath)} 退出码 {proc.ExitCode}" : detail);
+            }
 
-            string svg = await File.ReadAllTextAsync(outPath, Encoding.UTF8, cts.Token);
+            string svg = await File.ReadAllTextAsync(finalSvgPath, Encoding.UTF8, cts.Token);
             return (svg, Math.Max(1, (int)Math.Round(sw.Elapsed.TotalMilliseconds)));
         }
         catch (OperationCanceledException) when (!externalCancel)
@@ -660,6 +758,51 @@ internal sealed class MainForm : Form
             cts.Dispose();
             try { Directory.Delete(tmpDir, recursive: true); } catch { }
         }
+    }
+
+    private static void AppendVectorFreeArgs(ICollection<string> args, string inputPath, string outDir, JsonElement o)
+    {
+        var Inv = CultureInfo.InvariantCulture;
+        string? Str(string k) => o.ValueKind == JsonValueKind.Object && o.TryGetProperty(k, out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
+        double? Num(string k) => o.ValueKind == JsonValueKind.Object && o.TryGetProperty(k, out var e) && e.ValueKind == JsonValueKind.Number && e.TryGetDouble(out var v) && double.IsFinite(v) ? v : null;
+        bool Bool(string k, bool def = false) => o.ValueKind == JsonValueKind.Object && o.TryGetProperty(k, out var e) && (e.ValueKind == JsonValueKind.True || e.ValueKind == JsonValueKind.False) ? e.GetBoolean() : def;
+
+        string quality = Str("quality") switch { "low" => "low", "high" => "high", _ => "medium" };
+        args.Add(inputPath);
+        args.Add("-o"); args.Add(outDir);
+        args.Add("-f"); args.Add("svg");
+        args.Add("-t"); args.Add("blended");
+        args.Add("-q"); args.Add(quality);
+
+        if (o.ValueKind == JsonValueKind.Object && o.TryGetProperty("palette", out var palEl) && palEl.ValueKind == JsonValueKind.Array)
+        {
+            var hexes = new List<string>();
+            foreach (var item in palEl.EnumerateArray())
+            {
+                var h = item.GetString()?.Trim();
+                if (!string.IsNullOrEmpty(h) && Regex.IsMatch(h, "^#[0-9a-fA-F]{6}$")) hexes.Add(h.ToLowerInvariant());
+            }
+            if (hexes.Count >= 2) { args.Add("-p"); args.Add(string.Join(",", hexes)); }
+        }
+        else if (Bool("blackWhite"))
+        {
+            args.Add("-p"); args.Add("#000000,#ffffff");
+        }
+        else
+        {
+            int c = Math.Clamp((int)Math.Round(Num("colors") ?? 6), 2, 32);
+            args.Add("-c"); args.Add(c.ToString(Inv));
+        }
+
+        double smoothing = Math.Clamp(Num("smoothing") ?? 1.0, 0.0, 4.0);
+        int corner = Math.Clamp((int)Math.Round(Num("corner") ?? 110), 60, 175);
+        int minArea = Math.Clamp((int)Math.Round(Num("minArea") ?? 2), 0, 128);
+        double tolerance = Math.Clamp(Num("tolerance") ?? 0.5, 0.1, 4.0);
+        args.Add("--smoothing"); args.Add(smoothing.ToString("0.0", Inv));
+        args.Add("--corner"); args.Add(corner.ToString(Inv));
+        args.Add("--min-area"); args.Add(minArea.ToString(Inv));
+        args.Add("--tolerance"); args.Add(tolerance.ToString("0.0", Inv));
+        if (Bool("cleanLines", true)) args.Add("--clean-lines");
     }
 
     private static void AppendCliArgs(ICollection<string> args, JsonElement o)
@@ -854,7 +997,7 @@ internal sealed class MainForm : Form
         {
             if (!await IsPublicRemoteUriAsync(cur)) return null;
             using var req = new HttpRequestMessage(HttpMethod.Get, cur);
-            req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 TraceStudio/" + AppVersion);
+            req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 TraceStudio2/" + AppVersion);
             req.Headers.Referrer = new Uri($"{cur.Scheme}://{cur.Authority}/");
             using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
             int code = (int)resp.StatusCode;

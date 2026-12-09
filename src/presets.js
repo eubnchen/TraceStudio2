@@ -1,12 +1,13 @@
 // VTracer 1.0 场景预设与参数规范
 
 export const DEFAULT_CONFIG = {
+  engine: 'auto',               // 'auto' (优先 VectorFree，缺省用亚像素) | 'vectorfree' | 'subpixel' | 'vtracer'
   presetId: 'bw',
   clustering: 'bw',             // 'color-cluster' | 'watershed' | 'bw'
   hierarchical: 'stacked',      // 'stacked' | 'cutout'
   mode: 'spline',               // 'pixel' | 'polygon' | 'spline'
-  simplify: 1.2,                // 0 = 关闭, 0.2..4.0 px
-  filterSpeckle: 4,             // 0..128 px
+  simplify: 0.8,                // 0 = 关闭, 0.2..4.0 px
+  filterSpeckle: 3,             // 0..128 px
   watershedDetail: 198,         // 16..384 (VTracer 1.0 uncapped)
   colorPrecision: 6,            // 1..8 bits
   gradientStep: 18,             // 0..255
@@ -15,7 +16,7 @@ export const DEFAULT_CONFIG = {
   usePalette: false,
   palette: [],                  // ['#rrggbb', ...]
   adaptive: false,              // bw mode Bradley-Roth
-  threshold: 138,               // bw fixed 0..255
+  threshold: 168,               // bw fixed 0..255（兼顾锐利黑字与浅灰铅笔细折线）
   adaptiveWindow: 0,            // 0 = auto
   adaptiveT: 15,                // 1..50
   pathPrecision: 2,             // 0..4
@@ -24,6 +25,7 @@ export const DEFAULT_CONFIG = {
   autoRemoveBg: true,
   defringe: true,               // 抗锯齿防跑色：消除黑白灰边在限色时吸附成粉色/浅彩色
   preserveShadows: false,       // 浅色/阴影感知取色：保住卡通腮红、帽檐/衣褶/鞋底浅影
+  straightenLines: true,        // 直线/斜线规整：把波浪状近直线样条链合并为笔直 L 线段
   contrast: 0,                  // -40..+60
   brightness: 0,                // -40..+40
   gradientOutline: false,       // 渐变取轮廓（浅底金色/金属/细字单色轮廓）
@@ -42,7 +44,7 @@ export const PRESETS = [
       clustering: 'watershed',
       hierarchical: 'cutout',
       mode: 'spline',
-      simplify: 1.0,
+      simplify: 0.75,
       filterSpeckle: 3,
       watershedDetail: 204,
       useMaxColors: true,
@@ -64,15 +66,15 @@ export const PRESETS = [
   {
     id: 'bw',
     name: '黑白线稿',
-    desc: '干净二值轮廓，适合清晰黑白图、字标与矢量印章',
+    desc: '亚像素高精度二值轮廓，适合清晰黑白图、字标与矢量印章',
     config: {
       clustering: 'bw',
       hierarchical: 'stacked',
       mode: 'spline',
-      simplify: 1.2,
-      filterSpeckle: 4,
+      simplify: 0.8,
+      filterSpeckle: 3,
       adaptive: false,
-      threshold: 138,
+      threshold: 168,
       useMaxColors: false,
       autoRemoveBg: true,
       gradientOutline: false,
@@ -87,13 +89,13 @@ export const PRESETS = [
   {
     id: 'scan',
     name: '扫描自适应',
-    desc: 'Bradley–Roth 局部自适应阈值，专治光线不均的拍照/扫描件',
+    desc: '底纸光照展平 + 亚像素中线拟合，专治不均光拍照与扫描件（笔画不发胖）',
     config: {
       clustering: 'bw',
       hierarchical: 'stacked',
       mode: 'spline',
-      simplify: 1.4,
-      filterSpeckle: 8,
+      simplify: 0.85,
+      filterSpeckle: 3,
       adaptive: true,
       adaptiveWindow: 0,
       adaptiveT: 15,
@@ -117,7 +119,7 @@ export const PRESETS = [
       clustering: 'bw',
       hierarchical: 'stacked',
       mode: 'spline',
-      simplify: 1.0,
+      simplify: 0.8,
       filterSpeckle: 3,
       adaptive: false,
       threshold: 128,
@@ -245,6 +247,32 @@ export const PRESETS = [
     </svg>`,
   },
 ];
+
+export function buildVectorFreePayload(cfg) {
+  const isBwLike = cfg.clustering === 'bw' || Boolean(cfg.gradientOutline);
+  const tol = cfg.simplify <= 0.01 ? 0.1 : Math.max(0.1, Math.min(4.0, Number((cfg.simplify * 0.625).toFixed(1))));
+  const minArea = Math.max(0, Math.min(128, Math.round(cfg.filterSpeckle ?? 2)));
+  const payload = {
+    engine: 'vectorfree',
+    quality: 'medium',
+    blackWhite: isBwLike,
+    smoothing: 1.0,
+    corner: 110,
+    minArea,
+    tolerance: tol,
+    cleanLines: cfg.straightenLines !== false,
+  };
+  if (!isBwLike) {
+    if (cfg.usePalette && Array.isArray(cfg.palette) && cfg.palette.length >= 2) {
+      const clean = cfg.palette.map((c) => normalizeHex(c)).filter(Boolean);
+      if (clean.length >= 2) payload.palette = clean;
+    }
+    if (!payload.palette) {
+      payload.colors = Math.max(2, Math.min(32, Math.round(cfg.useMaxColors ? (cfg.maxColors || 6) : 8)));
+    }
+  }
+  return payload;
+}
 
 export function buildCliPayload(cfg) {
   const payload = {

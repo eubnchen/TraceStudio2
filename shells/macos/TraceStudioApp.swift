@@ -982,6 +982,8 @@ final class UniversalDropWebView: WKWebView {
 // MARK: - Cancellable Native VTracer 1.0 Runner
 final class VTracerRunner {
     private let binaryURL: URL
+    private let vectorFreeURL: URL
+    var hasVectorFree: Bool { FileManager.default.isExecutableFile(atPath: vectorFreeURL.path) }
     private let queue = DispatchQueue(label: "com.tracestudio.vtracer", qos: .userInitiated, attributes: .concurrent)
     private let lock = NSLock()
     private var activePreviewProcess: Process?
@@ -990,6 +992,7 @@ final class VTracerRunner {
 
     init(binaryURL: URL) {
         self.binaryURL = binaryURL
+        self.vectorFreeURL = binaryURL.deletingLastPathComponent().appendingPathComponent("vectorfree-cli")
     }
 
     func terminateAll() {
@@ -1024,21 +1027,24 @@ final class VTracerRunner {
 
         queue.async { [weak self] in
             guard let self else { return }
-            guard FileManager.default.isExecutableFile(atPath: self.binaryURL.path) else {
+            let useVf = (options["engine"] as? String) == "vectorfree" && self.hasVectorFree
+            let execURL = useVf ? self.vectorFreeURL : self.binaryURL
+            guard FileManager.default.isExecutableFile(atPath: execURL.path) else {
                 completion(.failure(NSError(domain: "TraceStudio", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey: "未找到内置 vtracer 引擎可执行文件"
+                    NSLocalizedDescriptionKey: "未找到内置描摹引擎可执行文件"
                 ])))
                 return
             }
 
             let ext = PasteboardImageExtractor.detectExtByMagic(imageData) ?? "png"
-            let tmpDir = FileManager.default.temporaryDirectory
-            let stem = "tracestudio_\(token.uuidString)"
-            let inURL = tmpDir.appendingPathComponent("\(stem).\(ext)")
-            let outURL = tmpDir.appendingPathComponent("\(stem).svg")
+            let tmpRoot = FileManager.default.temporaryDirectory
+            let stem = "tracestudio2_\(token.uuidString)"
+            let sessionDir = tmpRoot.appendingPathComponent(stem, isDirectory: true)
+            try? FileManager.default.createDirectory(at: sessionDir, withIntermediateDirectories: true)
+            let inURL = sessionDir.appendingPathComponent("input.\(ext)")
+            let outURL = sessionDir.appendingPathComponent("output.svg")
             defer {
-                try? FileManager.default.removeItem(at: inURL)
-                try? FileManager.default.removeItem(at: outURL)
+                try? FileManager.default.removeItem(at: sessionDir)
             }
 
             do {
@@ -1048,9 +1054,12 @@ final class VTracerRunner {
                 return
             }
 
-            let args = Self.buildCLIArgs(input: inURL.path, output: outURL.path, options: options)
+            let args = useVf
+                ? Self.buildVectorFreeArgs(input: inURL.path, outDir: sessionDir.path, options: options)
+                : Self.buildCLIArgs(input: inURL.path, output: outURL.path, options: options)
             let proc = Process()
-            proc.executableURL = self.binaryURL
+            proc.executableURL = execURL
+            proc.currentDirectoryURL = sessionDir
             proc.arguments = args
             let errPipe = Pipe()
             proc.standardError = errPipe
@@ -1150,12 +1159,46 @@ final class VTracerRunner {
             }
 
             do {
-                let svg = try String(contentsOf: outURL, encoding: .utf8)
+                let targetURL: URL
+                if useVf {
+                    let items = (try? FileManager.default.contentsOfDirectory(at: sessionDir, includingPropertiesForKeys: nil)) ?? []
+                    guard let found = items.first(where: { $0.pathExtension.lowercased() == "svg" }) else {
+                        throw NSError(domain: "TraceStudio", code: 3, userInfo: [NSLocalizedDescriptionKey: "VectorFree 未输出 SVG 文件"])
+                    }
+                    targetURL = found
+                } else {
+                    targetURL = outURL
+                }
+                let svg = try String(contentsOf: targetURL, encoding: .utf8)
                 completion(.success((svg: svg, elapsedMs: max(1, elapsedMs))))
             } catch {
                 completion(.failure(error))
             }
         }
+    }
+
+    private static func buildVectorFreeArgs(input: String, outDir: String, options: [String: Any]) -> [String] {
+        let q = (options["quality"] as? String)
+        let quality = (q == "low" || q == "high") ? q! : "medium"
+        var args = [input, "-o", outDir, "-f", "svg", "-t", "blended", "-q", quality]
+        if let pal = options["palette"] as? [String], pal.count >= 2 {
+            args += ["-p", pal.map { $0.lowercased() }.joined(separator: ",")]
+        } else if (options["blackWhite"] as? Bool) == true {
+            args += ["-p", "#000000,#ffffff"]
+        } else {
+            let c = max(2, min(32, lround((options["colors"] as? NSNumber)?.doubleValue ?? 6)))
+            args += ["-c", "\(c)"]
+        }
+        let smoothing = max(0.0, min(4.0, (options["smoothing"] as? NSNumber)?.doubleValue ?? 1.0))
+        let corner = max(60, min(175, lround((options["corner"] as? NSNumber)?.doubleValue ?? 110)))
+        let minArea = max(0, min(128, lround((options["minArea"] as? NSNumber)?.doubleValue ?? 2)))
+        let tol = max(0.1, min(4.0, (options["tolerance"] as? NSNumber)?.doubleValue ?? 0.5))
+        args += ["--smoothing", String(format: "%.1f", smoothing)]
+        args += ["--corner", "\(corner)"]
+        args += ["--min-area", "\(minArea)"]
+        args += ["--tolerance", String(format: "%.1f", tol)]
+        if (options["cleanLines"] as? Bool) ?? true { args.append("--clean-lines") }
+        return args
     }
 
     private static func buildCLIArgs(input: String, output: String, options: [String: Any]) -> [String] {
@@ -1256,17 +1299,17 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
             backing: .buffered,
             defer: false
         )
-        window.title = "描摹工作台 TraceStudio"
+        window.title = "描摹工作台 TraceStudio2"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.minSize = NSSize(width: 980, height: 640)
         window.backgroundColor = NSColor(srgbRed: 0.937, green: 0.929, blue: 0.914, alpha: 1.0)
         window.delegate = self
-        window.setFrameAutosaveName("TraceStudioMainWindow")
+        window.setFrameAutosaveName("TraceStudio2MainWindow")
         if window.frame.width < 980 || window.frame.height < 640 {
             window.setContentSize(contentRect.size)
             window.center()
-        } else if !UserDefaults.standard.dictionaryRepresentation().keys.contains("NSWindow Frame TraceStudioMainWindow") {
+        } else if !UserDefaults.standard.dictionaryRepresentation().keys.contains("NSWindow Frame TraceStudio2MainWindow") {
             window.center()
         }
 
@@ -1383,7 +1426,7 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         let appItem = NSMenuItem()
         mainMenu.addItem(appItem)
         let appMenu = NSMenu(title: "描摹工作台")
-        appMenu.addItem(withTitle: "关于 描摹工作台 TraceStudio", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "关于 描摹工作台 TraceStudio2", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "切换深浅主题", action: #selector(menuToggleTheme), keyEquivalent: "")
         appMenu.addItem(.separator())
@@ -1575,7 +1618,8 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
             #endif
             resolveJS(id: id, ok: true, payload: [
                 "platform": "macos",
-                "engine": "VTracer 1.0",
+                "engine": self.runner.hasVectorFree ? "VectorFree 0.5.0" : "亚像素 / VTracer 1.0",
+                "hasVectorFree": self.runner.hasVectorFree,
                 "arch": arch,
                 "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.0",
             ])
@@ -1686,6 +1730,55 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
                     self?.resolveJS(id: id, ok: false, payload: error.localizedDescription)
                 }
             }
+        case "saveMultiFile":
+            let baseName = data["baseName"] as? String ?? "collage"
+            let defaultExt = (data["defaultExt"] as? String ?? "jpg").lowercased()
+            let rawChoices = data["choices"] as? [[String: Any]] ?? []
+            var choices: [(ext: String, label: String, isBase64: Bool, content: String)] = []
+            for item in rawChoices {
+                guard let ce = (item["ext"] as? String)?.lowercased(), !ce.isEmpty else { continue }
+                let cl = (item["label"] as? String) ?? ce.uppercased()
+                let cb = (item["isBase64"] as? Bool) ?? false
+                let cc = (item["content"] as? String) ?? ""
+                choices.append((ce, cl, cb, cc))
+            }
+            guard !choices.isEmpty else {
+                resolveJS(id: id, ok: false, payload: "没有可导出的格式")
+                return
+            }
+            let defIdx = choices.firstIndex(where: { $0.ext == defaultExt }) ?? 0
+            let panel = NSSavePanel()
+            panel.title = "导出拼图"
+            let accessory = SaveFormatAccessory(panel: panel, exts: choices.map(\.ext), labels: choices.map(\.label), selectedIndex: defIdx)
+            panel.nameFieldStringValue = "\(baseName).\(choices[defIdx].ext)"
+            panel.allowedContentTypes = [SaveFormatAccessory.utType(for: choices[defIdx].ext)]
+            panel.accessoryView = accessory.container
+            panel.beginSheetModal(for: window) { [weak self] resp in
+                let idx = max(0, min(choices.count - 1, accessory.selectedIndex))
+                guard resp == .OK, var dest = panel.url else {
+                    self?.resolveJS(id: id, ok: true, payload: ["saved": false])
+                    return
+                }
+                let chosen = choices[idx]
+                let curExt = dest.pathExtension.lowercased()
+                let normCur = curExt == "jpeg" ? "jpg" : curExt
+                if normCur != chosen.ext {
+                    dest = dest.deletingPathExtension().appendingPathExtension(chosen.ext)
+                }
+                do {
+                    if chosen.isBase64 {
+                        guard let raw = Data(base64Encoded: chosen.content) else {
+                            throw NSError(domain: "TraceStudio", code: 2, userInfo: [NSLocalizedDescriptionKey: "图片编码数据无效"])
+                        }
+                        try raw.write(to: dest, options: .atomic)
+                    } else {
+                        try chosen.content.write(to: dest, atomically: true, encoding: .utf8)
+                    }
+                    self?.resolveJS(id: id, ok: true, payload: ["saved": true, "path": dest.path, "ext": chosen.ext])
+                } catch {
+                    self?.resolveJS(id: id, ok: false, payload: error.localizedDescription)
+                }
+            }
         case "saveVectorPdf":
             let defaultName = data["defaultName"] as? String ?? "trace.pdf"
             let widthPt = CGFloat((data["widthPt"] as? NSNumber)?.doubleValue ?? 240)
@@ -1754,7 +1847,7 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
 
         var mediaBox = CGRect(x: 0, y: 0, width: safeW, height: safeH)
         let info: [CFString: Any] = [
-            kCGPDFContextCreator: "TraceStudio \(appVer) (powered by VTracer 1.0)",
+            kCGPDFContextCreator: "TraceStudio2 \(appVer)",
             kCGPDFContextTitle: url.deletingPathExtension().lastPathComponent,
         ]
         guard let consumer = CGDataConsumer(url: tmpURL as CFURL),
@@ -1874,6 +1967,56 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
             return s
         }
         return "null"
+    }
+}
+
+final class SaveFormatAccessory: NSObject {
+    weak var panel: NSSavePanel?
+    let exts: [String]
+    let popup: NSPopUpButton
+    let container: NSView
+    var selectedIndex: Int { popup.indexOfSelectedItem }
+
+    static func utType(for ext: String) -> UTType {
+        switch ext.lowercased() {
+        case "jpg", "jpeg": return .jpeg
+        case "png": return .png
+        case "webp": return .webP
+        case "svg": return .svg
+        default: return UTType(filenameExtension: ext) ?? .data
+        }
+    }
+
+    init(panel: NSSavePanel, exts: [String], labels: [String], selectedIndex: Int) {
+        self.panel = panel
+        self.exts = exts
+        self.popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        self.popup.addItems(withTitles: labels)
+        self.popup.selectItem(at: max(0, min(labels.count - 1, selectedIndex)))
+        let lbl = NSTextField(labelWithString: "导出格式：")
+        lbl.font = .systemFont(ofSize: 13)
+        let stack = NSStackView(views: [lbl, popup])
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 10, left: 16, bottom: 10, right: 16)
+        stack.frame = NSRect(x: 0, y: 0, width: 340, height: 44)
+        self.container = stack
+        super.init()
+        self.popup.target = self
+        self.popup.action = #selector(onChange)
+    }
+
+    @objc private func onChange() {
+        guard let panel else { return }
+        let idx = max(0, min(exts.count - 1, popup.indexOfSelectedItem))
+        let ext = exts[idx]
+        panel.allowedContentTypes = [Self.utType(for: ext)]
+        let cur = panel.nameFieldStringValue
+        let stem = (cur as NSString).deletingPathExtension
+        if !stem.isEmpty {
+            panel.nameFieldStringValue = "\(stem).\(ext)"
+        }
     }
 }
 

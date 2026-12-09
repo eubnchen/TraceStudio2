@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>描摹工作台 TraceStudio</title>
+  <title>描摹工作台 TraceStudio2</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -17,7 +17,7 @@
         <button id="wsBtnTrace" class="key sm ws-tab pressed" data-ws="trace" role="tab" aria-selected="true" type="button" title="切换到描摹工作台 (⌘1)">
           <span class="ws-badge">描</span>
           <span class="ws-title">描摹工作台</span>
-          <small class="ws-sub">TRACE</small>
+          <small class="ws-sub">TRACE2</small>
           <i class="led"></i>
         </button>
         <button id="wsBtnCollage" class="key sm ws-tab" data-ws="collage" role="tab" aria-selected="false" type="button" title="切换到自由拼图工作台 (⌘2)">
@@ -389,6 +389,16 @@
           <button id="togDimFill" class="key sm nsub-btn on" type="button">
             <span>半透明填充</span>
           </button>
+          <span class="nsub-div"></span>
+          <button id="btnNodeStraighten" class="key sm nsub-btn" type="button" title="将选中节点相邻曲线段拉直为直线" disabled>
+            <span>拉直</span>
+          </button>
+          <button id="btnNodeDelete" class="key sm nsub-btn" type="button" title="删除选中节点（快捷键 ⌫ / 也可双击节点直接删除）" disabled>
+            <span>删点</span>
+          </button>
+          <button id="btnNodeShowAll" class="key sm nsub-btn hidden" type="button" title="退出单色块聚焦，显示全部节点">
+            <span>显示全部</span>
+          </button>
           <span class="nsub-legend"><b style="color:var(--green)">■</b> 角点</span>
           <span class="nsub-legend"><b style="color:var(--amber)">●</b> 平滑</span>
           <span id="nodeTruncHint" class="nsub-hint hidden"></span>
@@ -625,9 +635,17 @@
         <section class="card">
           <div class="card-h">
             <span>描摹引擎</span>
-            <span class="meta">VTRACER 1.0</span>
+            <span id="engineCardMeta" class="meta">亚像素 / VTRACER</span>
           </div>
           <div class="card-b">
+            <div>
+              <div class="ctrl-label"><span>核心引擎</span><small>engine</small></div>
+              <div id="grpEngine" class="kgroup c3">
+                <button class="key sm kbtn" data-val="vectorfree" type="button" title="旧版 0.3.13 同款 VectorFree 0.5.0 原图精度引擎"><i class="mini-led"></i>VectorFree</button>
+                <button class="key sm kbtn on" data-val="subpixel" type="button" title="内置亚像素等值线 + 贝塞尔拟合（黑白/渐变/双色支持至 8K）"><i class="mini-led"></i>亚像素</button>
+                <button class="key sm kbtn" data-val="vtracer" type="button" title="VTracer 1.0 引擎（支持分水岭/像素画/无缝拼贴）"><i class="mini-led"></i>VTracer</button>
+              </div>
+            </div>
             <div>
               <div class="ctrl-label"><span>区域分割</span><small>clustering</small></div>
               <div id="grpClustering" class="kgroup c3">
@@ -769,6 +787,15 @@
                 <span id="valSpeckle" class="val-plain">6 px</span>
               </div>
               <input id="inpSpeckle" class="ts-range" type="range" min="0" max="64" step="1" value="6" />
+            </div>
+
+            <!-- 斜线/直线规整（样条模式显示，即时无损切换） -->
+            <div id="ctrlStraighten" class="inline-row compact-row">
+              <div>
+                <strong>斜线 / 直线规整</strong>
+                <span class="sub">拉直波浪状斜边，保留真实圆弧与角点</span>
+              </div>
+              <button id="togStraighten" class="toggle sm" type="button" role="switch" aria-checked="true" title="将轻微波动的近直线样条合并为笔直 L 线段（即时切换，无需重描）"></button>
             </div>
 
             <!-- 自动限色（非黑白模式显示） -->
@@ -951,13 +978,13 @@
           </div>
           <div class="card-b">
             <div id="grpExportFmt" class="kgroup c4">
-              <button class="key sm kbtn on" data-val="grouped-svg" type="button"><i class="mini-led"></i>分组SVG</button>
-              <button class="key sm kbtn" data-val="pdf" type="button"><i class="mini-led"></i>PDF</button>
+              <button class="key sm kbtn on" data-val="pdf" type="button"><i class="mini-led"></i>PDF</button>
+              <button class="key sm kbtn" data-val="grouped-svg" type="button"><i class="mini-led"></i>分组SVG</button>
               <button class="key sm kbtn" data-val="cdr-svg" type="button"><i class="mini-led"></i>平铺SVG</button>
               <button class="key sm kbtn" data-val="png" type="button"><i class="mini-led"></i>PNG</button>
             </div>
             <p id="exportFmtDesc" class="fmt-desc">
-              同一种颜色严格合并为 <strong>1 个命名组合</strong>（<code>id="color-EA3D01"</code>），展开绝对 <code>M/L/C/Z</code> 路径；导入 CorelDRAW 解散最外层一次即可整组选中同色部件。
+              原生真矢量 PDF（1:1 物理尺寸），无缝/黑白模式下同色自动合并为复合曲线，导入 CorelDRAW 点一下即选中整组同色。
             </p>
           </div>
         </section>
@@ -991,7 +1018,7 @@
           </div>
         </section>
 
-        <section id="cardSvgOpts" class="card">
+        <section id="cardSvgOpts" class="card hidden">
           <div class="card-h">
             <span>SVG 选项</span>
             <span class="meta">规范化</span>
@@ -1054,7 +1081,7 @@
       <div class="panel-footer hidden" id="footerExport">
         <button id="btnCopyBottom" class="key yellow" style="width:104px;height:34px;font-size:12px;font-weight:700" type="button" disabled>复制 SVG</button>
         <button id="btnExportBottom" class="key red run-btn" type="button" disabled>
-          <span id="exportBottomLabel">导出分组 SVG</span>
+          <span id="exportBottomLabel">导出矢量 PDF</span>
           <span class="ret">⌘S</span>
         </button>
       </div>
@@ -1128,6 +1155,10 @@
               <div class="kgroup c2">
                 <button id="colCellFreeZoom" class="key sm kbtn" type="button" title="开启 8 向控制手柄，可自由独立拉伸宽/高与移动">自由缩放</button>
                 <button id="colCellClear" class="key sm kbtn" type="button" title="清空当前格内的图片 (Delete)">清空当前格</button>
+              </div>
+              <div class="kgroup c2">
+                <button id="colCellRotL90" class="key sm kbtn" type="button" title="逆时针旋转当前格图片 90°" disabled>左转 90°</button>
+                <button id="colCellRotR90" class="key sm kbtn" type="button" title="顺时针旋转当前格图片 90° (R)" disabled>右转 90°</button>
               </div>
               <div id="colCellFitGrp" class="kgroup c4">
                 <button class="key sm kbtn on" data-gfit="contain" type="button" title="完整显示整张图，保持原比例">完整显示</button>
@@ -1254,13 +1285,14 @@
             <span id="colExpDimMeta" class="meta">1200 × 900 px</span>
           </div>
           <div class="card-b">
-            <div id="colGrpExpFmt" class="kgroup c3">
-              <button class="key sm kbtn on" data-val="png" type="button"><i class="mini-led"></i>PNG</button>
-              <button class="key sm kbtn" data-val="jpg" type="button"><i class="mini-led"></i>JPG</button>
+            <div id="colGrpExpFmt" class="kgroup c4">
+              <button class="key sm kbtn on" data-val="jpg" type="button"><i class="mini-led"></i>JPG</button>
+              <button class="key sm kbtn" data-val="png" type="button"><i class="mini-led"></i>PNG</button>
+              <button class="key sm kbtn" data-val="webp" type="button"><i class="mini-led"></i>WebP</button>
               <button class="key sm kbtn" data-val="svg" type="button"><i class="mini-led"></i>SVG</button>
             </div>
             <p id="colExpFmtDesc" class="fmt-desc">
-              无损 PNG，完整保留透明背景、圆角与柔和投影。
+              高画质 JPG，体积更小（透明背景会自动垫纯白底）。
             </p>
           </div>
         </section>
@@ -1276,7 +1308,7 @@
               <button class="key sm kbtn" data-val="2" type="button"><i class="mini-led"></i>2× 高清</button>
               <button class="key sm kbtn" data-val="0.5" type="button"><i class="mini-led"></i>0.5× 轻量</button>
             </div>
-            <div id="colRowJpgQ" class="slider-block hidden">
+            <div id="colRowJpgQ" class="slider-block">
               <div class="slider-top">
                 <b>JPG 画质</b>
                 <span id="colValJpgQ" class="val-plain">92%</span>
@@ -1298,13 +1330,6 @@
         </section>
       </div>
 
-      <div class="panel-footer">
-        <button id="colBtnCopyImg" class="key yellow" style="width:104px;height:34px;font-size:12px;font-weight:700" type="button" disabled>复制拼图</button>
-        <button id="colBtnExportBottom" class="key red run-btn" type="button" disabled>
-          <span id="colExpBottomLabel">导出 PNG</span>
-          <span class="ret">⌘S</span>
-        </button>
-      </div>
     </aside>
 
     <!-- 6. 底部状态栏 -->
@@ -1320,10 +1345,10 @@
       <div class="spacer"></div>
       <div class="gr grille"></div>
       <span id="statusEngine" class="mono only-trace">VTRACER 1.0</span>
-      <span id="statusCompat" class="compat only-trace">同色组合 SVG</span>
+      <span id="statusCompat" class="compat only-trace">真矢量 PDF</span>
       <span id="statusZoom" class="mono only-trace">100%</span>
 
-      <span class="compat only-collage" id="colStatusFmt">网格拼图 · PNG</span>
+      <span class="compat only-collage" id="colStatusFmt">网格拼图 · JPG</span>
       <span id="colStatusZoom" class="mono only-collage">100%</span>
     </footer>
   </div>

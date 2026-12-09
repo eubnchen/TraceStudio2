@@ -199,10 +199,26 @@ export const bridge = {
       ? 'image/png'
       : (ext === 'jpg' || ext === 'jpeg')
         ? 'image/jpeg'
-        : 'application/octet-stream';
+        : ext === 'webp'
+          ? 'image/webp'
+          : 'application/octet-stream';
     const blob = new Blob([bytes], { type: mime });
     triggerDownload(blob, defaultName);
-    return { saved: true, path: defaultName };
+    return { saved: true, path: defaultName, ext };
+  },
+
+  async saveMultiFormatFile(baseName, defaultExt, choices) {
+    if (isNativeHost()) {
+      return invokeNative('saveMultiFile', { baseName, defaultExt, choices });
+    }
+    const picked = choices.find((c) => c.ext === defaultExt) || choices[0];
+    if (!picked) return { saved: false };
+    const filename = `${baseName}.${picked.ext}`;
+    if (picked.isBase64) {
+      return this.saveBase64File(filename, picked.content, picked.ext);
+    }
+    const res = await this.saveTextFile(filename, picked.content, picked.ext);
+    return res ? { ...res, ext: picked.ext } : res;
   },
 
   async fetchRemoteImage(url) {

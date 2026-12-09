@@ -13,19 +13,19 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <RootNamespace>TraceStudio</RootNamespace>
-    <AssemblyName>TraceStudio</AssemblyName>
+    <AssemblyName>TraceStudio2</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>AppIcon.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>
 
-    <Product>描摹工作台 TraceStudio</Product>
-    <AssemblyTitle>描摹工作台 TraceStudio</AssemblyTitle>
-    <Description>轻量高精度位图转矢量描摹与自由拼图工作台（基于 VTracer 1.0）</Description>
-    <Company>TraceStudio</Company>
-    <Copyright>© TraceStudio</Copyright>
-    <Version>1.1.0</Version>
+    <Product>描摹工作台 TraceStudio2</Product>
+    <AssemblyTitle>描摹工作台 TraceStudio2</AssemblyTitle>
+    <Description>轻量高精度位图转矢量描摹与自由拼图工作台（亚像素引擎 + VTracer 1.0）</Description>
+    <Company>TraceStudio2</Company>
+    <Copyright>© TraceStudio2</Copyright>
+    <Version>1.2.0</Version>
 
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>

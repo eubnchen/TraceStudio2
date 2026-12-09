@@ -105,6 +105,7 @@ export function buildGradientMaskPng(imgEl, width, height, { contrastBias = 0, b
   const dataUrl = canvas.toDataURL('image/png');
   return {
     base64: dataUrl.split(',')[1],
+    rgba: px,
     useAlpha: bg.useAlpha,
     contrast: bg.contrast,
     bgHex: bg.useAlpha ? null : rgbToHex(bg.r, bg.g, bg.b),
@@ -733,7 +734,7 @@ export function defringeNeutralEdges(px, width, height, { maxColors = 6, useMaxC
 
 // 浅色/阴影感知平坦区取色：仅统计 3×3 均匀内部像素（检查邻域透明度，同时保留细黑描边锚点），
 // 使用温和面积幂次（count^0.22）+ 缓存 minDist（O(K·M)）避免大面积主色挤掉腮红与浅影
-export function extractShadowAwarePalette(px, width, height, targetCount = 12) {
+export function extractShadowAwarePalette(px, width, height, targetCount = 12, { areaExponent = 0.22 } = {}) {
   const k = Math.max(2, Math.min(32, Math.round(targetCount)));
   const stride = Math.max(1, Math.floor(Math.sqrt((width * height) / 160000)));
   const rowBytes = width * 4;
@@ -849,7 +850,7 @@ export function extractShadowAwarePalette(px, width, height, targetCount = 12) {
     let bestScore = -1;
     for (let i = 0; i < mLen; i++) {
       if (pickedFlag[i] || minDistSq[i] < 256) continue; // 16^2
-      const score = Math.sqrt(minDistSq[i]) * Math.pow(merged[i].count, 0.22);
+      const score = Math.sqrt(minDistSq[i]) * Math.pow(merged[i].count, areaExponent);
       if (score > bestScore) { bestScore = score; bestIdx = i; }
     }
     if (bestIdx < 0) break;
@@ -865,7 +866,47 @@ export function extractShadowAwarePalette(px, width, height, targetCount = 12) {
   return hexes.length >= 2 ? hexes : null;
 }
 
-// 彩色描摹一体化前处理（LUT 亮度/对比度 + 先采浅色阴影调色板 + 抗锯齿防跑色）
+// 将全部不透明像素吸附到平坦区主色调色板，彻底消除叠层模式（Stacked）下由抗锯齿过渡色产生的 1~2px 边缘幽灵细条
+export function snapPixelsToPalette(px, width, height, hexPalette) {
+  if (!Array.isArray(hexPalette) || hexPalette.length < 2) return 0;
+  const k = hexPalette.length;
+  const pr = new Uint8Array(k);
+  const pg = new Uint8Array(k);
+  const pb = new Uint8Array(k);
+  for (let i = 0; i < k; i++) {
+    const h = String(hexPalette[i]).replace('#', '');
+    const v = parseInt(h, 16) || 0;
+    pr[i] = (v >> 16) & 255;
+    pg[i] = (v >> 8) & 255;
+    pb[i] = v & 255;
+  }
+  const len = width * height * 4;
+  let changed = 0;
+  for (let o = 0; o < len; o += 4) {
+    if (px[o + 3] < 128) continue;
+    const r = px[o], g = px[o + 1], b = px[o + 2];
+    let best = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < k; i++) {
+      const dr = r - pr[i], dg = g - pg[i], db = b - pb[i];
+      const dy = 0.299 * dr + 0.587 * dg + 0.114 * db;
+      const dcb = -0.169 * dr - 0.331 * dg + 0.5 * db;
+      const dcr = 0.5 * dr - 0.419 * dg - 0.081 * db;
+      const d = dy * dy * 1.05 + (dcb * dcb + dcr * dcr) * 1.9;
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    const nr = pr[best], ng = pg[best], nb = pb[best];
+    if (r !== nr || g !== ng || b !== nb) {
+      px[o] = nr;
+      px[o + 1] = ng;
+      px[o + 2] = nb;
+      changed++;
+    }
+  }
+  return changed;
+}
+
+// 彩色描摹一体化前处理（LUT 亮度/对比度 + 先采浅色阴影调色板 + 抗锯齿防跑色 + 叠层模式抗锯齿硬吸附）
 export function prepareColorCleanPng(imgEl, width, height, {
   brightness = 0,
   contrast = 0,
@@ -874,6 +915,8 @@ export function prepareColorCleanPng(imgEl, width, height, {
   useMaxColors = false,
   maxColors = 6,
   usePalette = false,
+  fixedPalette = null,
+  snapForStacked = false,
 } = {}) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -889,11 +932,27 @@ export function prepareColorCleanPng(imgEl, width, height, {
   // 先于去杂边采样，避免窄浅灰阴影在取色前被抹掉
   let palette = null;
   if (preserveShadows && !usePalette && useMaxColors && maxColors >= 2) {
-    palette = extractShadowAwarePalette(px, width, height, maxColors);
+    palette = extractShadowAwarePalette(px, width, height, maxColors, { areaExponent: 0.22 });
   }
 
   let fixedPx = 0;
-  if (defringe) {
+  let snappedToPalette = false;
+  if (snapForStacked) {
+    const cleanFixed = usePalette && Array.isArray(fixedPalette)
+      ? fixedPalette.filter((h) => typeof h === 'string' && /^#[0-9a-f]{6}$/i.test(h))
+      : null;
+    const targetPal = (cleanFixed && cleanFixed.length >= 2)
+      ? cleanFixed
+      : (palette || (useMaxColors && maxColors >= 2
+        ? extractShadowAwarePalette(px, width, height, maxColors, { areaExponent: 0.65 })
+        : null));
+    if (targetPal && targetPal.length >= 2) {
+      fixedPx = snapPixelsToPalette(px, width, height, targetPal);
+      palette = targetPal;
+      snappedToPalette = true;
+    }
+  }
+  if (!snappedToPalette && defringe) {
     fixedPx = defringeNeutralEdges(px, width, height, {
       maxColors,
       useMaxColors,
@@ -906,5 +965,6 @@ export function prepareColorCleanPng(imgEl, width, height, {
     base64: canvas.toDataURL('image/png').split(',')[1],
     fixedPx,
     palette,
+    snappedToPalette,
   };
 }

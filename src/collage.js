@@ -27,6 +27,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     gridRemoveCell: $('colGridRemoveCell'),
     cellFreeZoom: $('colCellFreeZoom'),
     cellClear: $('colCellClear'),
+    cellRotL90: $('colCellRotL90'),
+    cellRotR90: $('colCellRotR90'),
     cellFitGrp: $('colCellFitGrp'),
     cellZoomRow: $('colCellZoomRow'),
     cellZoom: $('colCellZoom'),
@@ -192,7 +194,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     selectedIds: new Set(),
     undoStack: [],
     redoStack: [],
-    exportFmt: 'png',       // 'png' | 'jpg' | 'svg'
+    exportFmt: 'jpg',       // 'png' | 'jpg' | 'svg'
     exportScale: 1,
     jpgQuality: 92,
   };
@@ -866,6 +868,10 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
 
   async function importRawFiles(rawFiles, dropPoint = null) {
     if (!rawFiles?.length) return;
+    // 在异步解码图片前锁定落点格子，避免解码期间画布移动导致偏格
+    const initialHitCellId = (state.mode === 'grid' && dropPoint)
+      ? (hitTestGridCell(dropPoint.x, dropPoint.y)?.id ?? null)
+      : null;
     const assets = [];
     for (const rf of rawFiles) {
       const isSvg = /svg/i.test(rf.mime || '') || /\.svg$/i.test(rf.name || '');
@@ -914,7 +920,6 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
 
     pushUndo();
     if (state.mode === 'grid') {
-      const hitCell = dropPoint ? hitTestGridCell(dropPoint.x, dropPoint.y) : null;
       const allEmpty = state.gridCells.every((c) => !c.assetId);
       if (allEmpty && assets.length > state.gridCells.length && assets.length <= 10) {
         const autoTpl = GRID_TEMPLATES[assets.length]?.[0];
@@ -924,6 +929,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
           state.tplCount = assets.length;
         }
       }
+      const hitCell = (initialHitCellId !== null ? state.gridCells.find((c) => c.id === initialHitCellId) : null)
+        || (dropPoint ? hitTestGridCell(dropPoint.x, dropPoint.y) : null);
       if (assets.length === 1) {
         const target = hitCell || activeCell() || state.gridCells[0];
         assignAssetToCell(target, assets[0]);
@@ -978,7 +985,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     showToast(`已添加 ${assets.length} 张素材到拼图`, assets.length > 1 ? '可继续自由拖动或点顶部一键排版' : assets[0].name);
   }
 
-  async function importBrowserFiles(fileList) {
+  async function importBrowserFiles(fileList, dropPoint = null) {
     const raw = [];
     for (const file of Array.from(fileList)) {
       const ok = file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|tiff?|svg)$/i.test(file.name);
@@ -995,17 +1002,19 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       showToast('未识别到图片或 SVG 文件', '', { error: true });
       return;
     }
-    await importRawFiles(raw);
+    await importRawFiles(raw, dropPoint);
   }
 
   async function triggerOpenFiles() {
-    const nativeFiles = await bridge.openFilesDialog({ allowSvg: true });
-    if (nativeFiles !== null) {
-      if (nativeFiles.length > 0) await importRawFiles(nativeFiles);
+    if (!bridge.isNative()) {
+      el.fileInput.value = '';
+      el.fileInput.click();
       return;
     }
-    el.fileInput.value = '';
-    el.fileInput.click();
+    const nativeFiles = await bridge.openFilesDialog({ allowSvg: true });
+    if (nativeFiles !== null && nativeFiles.length > 0) {
+      await importRawFiles(nativeFiles);
+    }
   }
 
   // ==================== 快捷一键排版 ====================
@@ -1526,7 +1535,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         const ph = document.createElement('div');
         ph.className = 'col-grid-placeholder';
         const showLong = cw * state.zoom > 155;
-        ph.textContent = showLong ? `第 ${idx + 1} 格 · 拖入或粘贴图片` : `第 ${idx + 1} 格`;
+        ph.textContent = showLong ? `第 ${idx + 1} 格 · 双击选图或拖入` : `第 ${idx + 1} 格`;
         ph.style.transform = `translate(-50%, -50%) scale(${inv.toFixed(3)})`;
         cellEl.appendChild(ph);
       }
@@ -1557,7 +1566,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       const cid = Number(cellEl?.dataset.cellId);
       const idx = state.gridCells.findIndex((c) => c.id === cid);
       if (idx >= 0) {
-        ph.textContent = cw * state.zoom > 155 ? `第 ${idx + 1} 格 · 拖入或粘贴图片` : `第 ${idx + 1} 格`;
+        ph.textContent = cw * state.zoom > 155 ? `第 ${idx + 1} 格 · 双击选图或拖入` : `第 ${idx + 1} 格`;
       }
       ph.style.transform = `translate(-50%, -50%) scale(${inv.toFixed(3)})`;
     }
@@ -1749,6 +1758,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       el.gridRemoveCell?.classList.toggle('hidden', total <= 1);
       el.cellFreeZoom?.classList.toggle('on', Boolean(ac?.freeZoom));
       if (el.cellClear) el.cellClear.disabled = !ac?.assetId;
+      if (el.cellRotL90) el.cellRotL90.disabled = !ac?.assetId;
+      if (el.cellRotR90) el.cellRotR90.disabled = !ac?.assetId;
       if (el.cellFitGrp) {
         for (const b of el.cellFitGrp.querySelectorAll('[data-gfit]')) {
           b.classList.toggle('on', Boolean(ac && !ac.freeZoom && b.dataset.gfit === ac.fit));
@@ -1809,26 +1820,31 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     // 导出面板
     const isSvg = state.exportFmt === 'svg';
     const isJpg = state.exportFmt === 'jpg';
+    const isWebp = state.exportFmt === 'webp';
     const outW = isSvg ? state.boardW : Math.round(state.boardW * state.exportScale);
     const outH = isSvg ? state.boardH : Math.round(state.boardH * state.exportScale);
     el.expDimMeta.textContent = `${outW} × ${outH} px`;
     el.expMmMeta.textContent = `${wMm} × ${hMm} mm @300DPI`;
     el.cardScale.classList.toggle('hidden', isSvg);
-    el.rowJpgQ.classList.toggle('hidden', !isJpg);
+    el.rowJpgQ.classList.toggle('hidden', !isJpg && !isWebp);
     el.valJpgQ.textContent = `${state.jpgQuality}%`;
 
     const modeTag = state.mode === 'grid' ? '网格拼图' : '自由拼图';
     if (state.exportFmt === 'png') {
       el.expFmtDesc.textContent = '无损 PNG，完整保留透明背景、网格裁切、圆角与柔和投影。';
-      el.expBottomLabel.textContent = '导出 PNG';
+      if (el.expBottomLabel) el.expBottomLabel.textContent = '导出 PNG';
       el.statusFmt.textContent = `${modeTag} · PNG`;
     } else if (isJpg) {
-      el.expFmtDesc.textContent = '高画质 JPG，体积更小（透明背景会自动垫纯白底）。';
-      el.expBottomLabel.textContent = '导出 JPG';
+      el.expFmtDesc.textContent = '高画质 JPEG，体积更小（透明背景会自动垫纯白底）；保存弹窗也可随时切换 PNG / WebP / SVG。';
+      if (el.expBottomLabel) el.expBottomLabel.textContent = '导出 JPG';
       el.statusFmt.textContent = `${modeTag} · JPG`;
+    } else if (isWebp) {
+      el.expFmtDesc.textContent = '高效压缩 WebP，体积更小且支持透明背景。';
+      if (el.expBottomLabel) el.expBottomLabel.textContent = '导出 WebP';
+      el.statusFmt.textContent = `${modeTag} · WebP`;
     } else {
       el.expFmtDesc.textContent = '混合矢量 SVG：从描摹工作台引入的矢量图层保留真实可编辑路径，位图高清内嵌，可直接进 CDR / AI。';
-      el.expBottomLabel.textContent = '导出 SVG';
+      if (el.expBottomLabel) el.expBottomLabel.textContent = '导出 SVG';
       el.statusFmt.textContent = `${modeTag} · SVG`;
     }
 
@@ -1850,8 +1866,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     el.btnSendTrace.disabled = !hasItems;
     el.btnSendTraceTab.disabled = !hasItems;
     el.btnExportTop.disabled = !hasItems;
-    el.btnExportBottom.disabled = !hasItems;
-    el.btnCopyImg.disabled = !hasItems;
+    if (el.btnExportBottom) el.btnExportBottom.disabled = !hasItems;
+    if (el.btnCopyImg) el.btnCopyImg.disabled = !hasItems;
     el.toolDup.disabled = isGrid || !hasSel;
     el.toolFlipH.disabled = !hasSel;
     el.toolRotate.disabled = !hasSel;
@@ -2156,7 +2172,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
 
     const lines = [
       `<?xml version="1.0" encoding="UTF-8"?>`,
-      `<!-- Generator: TraceStudio 1.1 Free Collage Workbench -->`,
+      `<!-- Generator: TraceStudio2 1.2 Collage Workbench -->`,
       `<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="${wMm}mm" height="${hMm}mm" viewBox="0 0 ${w} ${h}">`,
     ];
     if (defs.length) {
@@ -2168,25 +2184,42 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
 
   async function handleExport() {
     if (!hasExportableContent()) return;
-    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     try {
-      if (state.exportFmt === 'svg') {
-        const svg = buildCollageSvg();
-        const name = `拼图_${stamp}.svg`;
-        const res = await bridge.saveTextFile(name, svg, 'svg');
-        if (res?.saved) showToast('拼图 SVG 导出成功', `${name} · 保留矢量图层`);
-        return;
+      const { canvas, width, height, clamped } = renderToCanvas(state.exportScale, { forceOpaqueWhite: false });
+      let jpgCanvas = canvas;
+      if (state.bg === 'transparent') {
+        jpgCanvas = document.createElement('canvas');
+        jpgCanvas.width = width;
+        jpgCanvas.height = height;
+        const jctx = jpgCanvas.getContext('2d');
+        jctx.fillStyle = '#ffffff';
+        jctx.fillRect(0, 0, width, height);
+        jctx.drawImage(canvas, 0, 0);
       }
-      const isJpg = state.exportFmt === 'jpg';
-      const { canvas, width, height, clamped } = renderToCanvas(state.exportScale, { forceOpaqueWhite: isJpg });
-      const mime = isJpg ? 'image/jpeg' : 'image/png';
-      const dataUrl = isJpg ? canvas.toDataURL(mime, state.jpgQuality / 100) : canvas.toDataURL(mime);
-      const b64 = dataUrl.split(',')[1];
-      const ext = isJpg ? 'jpg' : 'png';
-      const name = `拼图_${width}x${height}.${ext}`;
-      const res = await bridge.saveBase64File(name, b64, ext);
+      const q = state.jpgQuality / 100;
+      const jpgB64 = jpgCanvas.toDataURL('image/jpeg', q).split(',')[1];
+      const pngB64 = canvas.toDataURL('image/png').split(',')[1];
+      const webpUrl = canvas.toDataURL('image/webp', q);
+      const choices = [
+        { ext: 'jpg', label: 'JPEG 图片 (*.jpg;*.jpeg)', pattern: '*.jpg;*.jpeg', isBase64: true, content: jpgB64 },
+        { ext: 'png', label: 'PNG 图片 (*.png)', pattern: '*.png', isBase64: true, content: pngB64 },
+      ];
+      if (webpUrl.startsWith('data:image/webp;base64,')) {
+        choices.push({ ext: 'webp', label: 'WebP 图片 (*.webp)', pattern: '*.webp', isBase64: true, content: webpUrl.split(',')[1] });
+      }
+      choices.push({ ext: 'svg', label: 'SVG 矢量图 (*.svg)', pattern: '*.svg', isBase64: false, content: buildCollageSvg() });
+
+      const defaultExt = choices.some((c) => c.ext === state.exportFmt) ? state.exportFmt : 'jpg';
+      const baseName = `拼图_${width}x${height}`;
+      const res = await bridge.saveMultiFormatFile(baseName, defaultExt, choices);
       if (res?.saved) {
-        showToast(`${ext.toUpperCase()} 拼图导出成功`, `${width} × ${height} px${clamped ? '（已自动限制最大像素面积）' : ''}`);
+        const finalExt = (res.ext || defaultExt).toUpperCase();
+        showToast(
+          `${finalExt} 拼图导出成功`,
+          finalExt === 'SVG'
+            ? `${baseName}.svg · 保留矢量图层`
+            : `${width} × ${height} px${clamped ? '（已自动限制最大像素面积）' : ''}`
+        );
       }
     } catch (err) {
       showToast('导出拼图失败', err.message, { error: true });
@@ -2285,6 +2318,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     el.gridSplitTB?.addEventListener('click', () => splitActiveCell('v'));
     el.gridRemoveCell?.addEventListener('click', removeActiveCell);
     el.cellClear?.addEventListener('click', clearActiveCell);
+    el.cellRotL90?.addEventListener('click', () => rotateSelectedBy(-90));
+    el.cellRotR90?.addEventListener('click', () => rotateSelectedBy(90));
     el.cellFreeZoom?.addEventListener('click', () => {
       const c = activeCell();
       if (!c) return;
@@ -2623,7 +2658,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
           }
           clearTimeout(wheelUndoTimer);
           wheelUndoTimer = setTimeout(() => { wheelUndoCellId = null; }, 420);
-          const factor = Math.exp(-e.deltaY * 0.0026);
+          const factor = Math.exp(-e.deltaY * 0.00087);
           const curSx = hit.scaleX ?? hit.scale ?? 1;
           const curSy = hit.scaleY ?? hit.scale ?? 1;
           const nextSx = Math.max(0.15, Math.min(8, curSx * factor));
@@ -2648,7 +2683,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         }
       }
       if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
-        const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0028));
+        const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.004 : 0.00093));
         zoomAt(state.zoom * factor, e.clientX, e.clientY);
       } else {
         state.panX -= e.deltaX;
@@ -2657,26 +2692,32 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       }
     }, { passive: false });
 
-    // 双击网格：空格打开选图，有图格复位取景
+    // 双击空格子打开选图；双击有图格子复位取景
     el.viewport.addEventListener('dblclick', (e) => {
       if (state.mode !== 'grid') return;
-      const cellEl = e.target.closest('.col-grid-cell');
-      if (!cellEl) return;
-      const cid = Number(cellEl.dataset.cellId);
-      const c = state.gridCells.find((x) => x.id === cid);
+      if (e.target instanceof Element && e.target.closest('.col-cell-del')) return;
+      const cellEl = e.target instanceof Element ? e.target.closest('.col-grid-cell') : null;
+      const c = cellEl
+        ? state.gridCells.find((x) => x.id === Number(cellEl.dataset.cellId))
+        : hitTestGridCell(e.clientX, e.clientY);
       if (!c) return;
       state.activeCellId = c.id;
-      if (!c.assetId) {
-        triggerOpenFiles();
-      } else {
-        pushUndo();
-        c.scale = 1; c.scaleX = 1; c.scaleY = 1; c.panX = 0; c.panY = 0; c.freeZoom = false;
-        syncAll();
-        showToast('已复位格内取景');
+      for (const node of el.gridLayer.querySelectorAll('.col-grid-cell')) {
+        node.classList.toggle('active', Number(node.dataset.cellId) === c.id);
       }
+      if (!c.assetId) {
+        renderSelectionOverlay();
+        syncInspector();
+        triggerOpenFiles();
+        return;
+      }
+      pushUndo();
+      c.scale = 1; c.scaleX = 1; c.scaleY = 1; c.panX = 0; c.panY = 0; c.freeZoom = false;
+      syncAll();
+      showToast('已复位格内取景');
     });
 
-    // 网格模式下鼠标悬停边框时显示调整光标与绿色高亮线
+    // 网格模式下鼠标悬停边框显示调整光标；悬停画布外空白背景显示抓手提示可直接拖动平移
     let draggingSeam = false;
     el.viewport.addEventListener('pointermove', (e) => {
       if (state.mode !== 'grid' || draggingSeam || state.spaceDown || state.tool === 'pan') return;
@@ -2686,7 +2727,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         return;
       }
       const seam = hitTestGridSeam(e.clientX, e.clientY, { singleOnly: e.shiftKey });
-      el.viewport.style.cursor = seam ? seam.cursor : '';
+      const overCell = Boolean(e.target.closest('.col-grid-cell'));
+      el.viewport.style.cursor = seam ? seam.cursor : (overCell ? '' : 'grab');
       renderSeamGuide(seam);
     });
     el.viewport.addEventListener('pointerleave', () => {
@@ -2913,16 +2955,61 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         }
 
         const cellEl = e.target.closest('.col-grid-cell');
-        if (!cellEl) return;
+        if (!cellEl) {
+          // 拖动网格外的点阵背景直接平移整个画布
+          const sx = e.clientX, sy = e.clientY;
+          const bx = state.panX, by = state.panY;
+          el.viewport.classList.add('dragging');
+          const onMove = (ev) => {
+            state.panX = bx + (ev.clientX - sx);
+            state.panY = by + (ev.clientY - sy);
+            applyTransform();
+          };
+          const onUp = () => {
+            el.viewport.classList.remove('dragging');
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+          };
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
+          return;
+        }
         e.preventDefault();
         const cid = Number(cellEl.dataset.cellId);
         const c = state.gridCells.find((x) => x.id === cid);
         if (!c) return;
         state.activeCellId = c.id;
-        renderGridBoard();
+        for (const node of el.gridLayer.querySelectorAll('.col-grid-cell')) {
+          node.classList.toggle('active', Number(node.dataset.cellId) === c.id);
+        }
         renderSelectionOverlay();
         syncInspector();
-        if (!c.assetId) return;
+        if (!c.assetId) {
+          // 单击空格仅选中；双击由 dblclick 打开选图；按下拖动（>= 4px）平移整个画布
+          const sx = e.clientX, sy = e.clientY;
+          const bx = state.panX, by = state.panY;
+          let dragged = false;
+          const onMove = (ev) => {
+            if (!dragged && Math.hypot(ev.clientX - sx, ev.clientY - sy) >= 4) {
+              dragged = true;
+              el.viewport.classList.add('dragging');
+            }
+            if (!dragged) return;
+            state.panX = bx + (ev.clientX - sx);
+            state.panY = by + (ev.clientY - sy);
+            applyTransform();
+          };
+          const onUp = () => {
+            el.viewport.classList.remove('dragging');
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
+          };
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
+          window.addEventListener('pointercancel', onUp);
+          return;
+        }
 
         const isSwap = e.altKey;
         const sx = e.clientX, sy = e.clientY;
@@ -3307,8 +3394,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     });
 
     el.btnExportTop.addEventListener('click', handleExport);
-    el.btnExportBottom.addEventListener('click', handleExport);
-    el.btnCopyImg.addEventListener('click', handleCopy);
+    el.btnExportBottom?.addEventListener('click', handleExport);
+    el.btnCopyImg?.addEventListener('click', handleCopy);
     el.btnSendTrace.addEventListener('click', handleSendToTrace);
     el.btnSendTraceTab.addEventListener('click', handleSendToTrace);
 

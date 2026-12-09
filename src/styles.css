@@ -917,6 +917,24 @@ body.is-mac .traffic-spacer {
 #layerNodes {
   pointer-events: none;
 }
+#nodeSvg {
+  pointer-events: none;
+  overflow: visible;
+}
+#nodeSvg [data-node-key] {
+  pointer-events: all;
+  cursor: move;
+}
+#nodeSvg [data-handle-key] {
+  pointer-events: all;
+  cursor: crosshair;
+}
+.nsub-div {
+  width: 1px;
+  height: 14px;
+  background: var(--line-strong);
+  margin: 0 1px;
+}
 
 .split-badge {
   position: absolute;
