@@ -92,14 +92,14 @@ ctx.setLineWidth(8)
 ctx.strokePath()
 ctx.restoreGState()
 
-// 4. 右上角翡翠绿微 LED 指示灯（轻绘家族标志）
+// 4. 右上角深靛蓝微 LED 指示灯（TraceStudio2 标志色 #0C006E）
 let ledCenter = CGPoint(x: 752, y: 748)
 ctx.saveGState()
-ctx.setShadow(offset: .zero, blur: 28, color: color(0x2c9f78, 0.85))
-ctx.setFillColor(color(0x2c9f78))
+ctx.setShadow(offset: .zero, blur: 28, color: color(0x0c006e, 0.85))
+ctx.setFillColor(color(0x0c006e))
 ctx.fillEllipse(in: CGRect(x: ledCenter.x - 24, y: ledCenter.y - 24, width: 48, height: 48))
 ctx.restoreGState()
-ctx.setFillColor(color(0x9ff2d3, 0.9))
+ctx.setFillColor(color(0x9c96ff, 0.9))
 ctx.fillEllipse(in: CGRect(x: ledCenter.x - 10, y: ledCenter.y + 2, width: 16, height: 16))
 
 // 5. 左上角丝印等宽键标 "TR"
@@ -119,8 +119,8 @@ let pxSize: CGFloat = 52
 let pxOriginX: CGFloat = 258
 let pxOriginY: CGFloat = 326
 let pixels: [(Int, Int, UInt32)] = [
-    (0, 0, 0x2e2d2b), (1, 0, 0x2e2d2b), (2, 0, 0x2c9f78), (3, 0, 0x2c9f78),
-    (1, 1, 0x2e2d2b), (2, 1, 0x2e2d2b), (3, 1, 0x2c9f78),
+    (0, 0, 0x2e2d2b), (1, 0, 0x2e2d2b), (2, 0, 0x0c006e), (3, 0, 0x0c006e),
+    (1, 1, 0x2e2d2b), (2, 1, 0x2e2d2b), (3, 1, 0x0c006e),
     (2, 2, 0x2e2d2b), (3, 2, 0x2e2d2b),
     (3, 3, 0x2e2d2b),
     (0, 1, 0xb8b2a6), (1, 2, 0xc9c3b8), (2, 3, 0xd4cfc5),
@@ -143,7 +143,7 @@ ctx.clip()
 ctx.setFillColor(color(0xecb22e))
 ctx.fillEllipse(in: CGRect(x: 560, y: 470, width: 170, height: 170))
 
-// 翡翠绿矢量平滑坡
+// 深靛蓝矢量平滑坡
 let vecPath = CGMutablePath()
 vecPath.move(to: CGPoint(x: 468, y: 530))
 vecPath.addCurve(to: CGPoint(x: 770, y: 330), control1: CGPoint(x: 580, y: 540), control2: CGPoint(x: 684, y: 440))
@@ -151,7 +151,7 @@ vecPath.addLine(to: CGPoint(x: 770, y: 318))
 vecPath.addLine(to: CGPoint(x: 468, y: 318))
 vecPath.closeSubpath()
 ctx.addPath(vecPath)
-ctx.setFillColor(color(0x2c9f78))
+ctx.setFillColor(color(0x0c006e))
 ctx.fillPath()
 
 // 深炭矢量前景曲线
@@ -203,7 +203,7 @@ ctx.addPath(roundedRectPath(anchorRect, radius: 10))
 ctx.strokePath()
 
 // 7. 底部三色 Braun 微指示条
-let bars: [(CGFloat, UInt32)] = [(266, 0x2c9f78), (324, 0xecb22e), (382, 0xdf4a38)]
+let bars: [(CGFloat, UInt32)] = [(266, 0x0c006e), (324, 0xecb22e), (382, 0xdf4a38)]
 for (bx, hex) in bars {
     ctx.setFillColor(color(hex))
     ctx.addPath(roundedRectPath(CGRect(x: bx, y: 248, width: 42, height: 14), radius: 7))

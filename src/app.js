@@ -1257,13 +1257,13 @@ function renderVectorSvg() {
       el.setAttribute('fill', fill);
       el.setAttribute('fill-opacity', appState.dimFillInNodes ? '0.28' : '0.88');
       const highlight = doc.selectedColor === p.origColor;
-      el.setAttribute('stroke', highlight ? '#2c9f78' : (doc.config.hierarchical === 'cutout' ? '#2c9f78' : '#4a4843'));
+      el.setAttribute('stroke', highlight ? '#0c006e' : (doc.config.hierarchical === 'cutout' ? '#0c006e' : '#4a4843'));
       el.setAttribute('stroke-width', highlight ? '2' : '1.25');
       el.setAttribute('vector-effect', 'non-scaling-stroke');
     } else {
       el.setAttribute('fill', fill);
       if (doc.selectedColor && doc.selectedColor === p.origColor && appState.tab === 'palette') {
-        el.setAttribute('stroke', '#2c9f78');
+        el.setAttribute('stroke', '#0c006e');
         el.setAttribute('stroke-width', '1.8');
         el.setAttribute('vector-effect', 'non-scaling-stroke');
       }
@@ -1382,7 +1382,7 @@ function updateNodeOverlay() {
         rects.push(`<rect data-node-key="${pt.key}" x="${(pt.x - sqHalf).toFixed(2)}" y="${(pt.y - sqHalf).toFixed(2)}" width="${sq}" height="${sq}"/>`);
       }
     }
-    chunks.push(`<g fill="#ffffff" stroke="#2c9f78" stroke-width="${sw}">${rects.join('')}</g>`);
+    chunks.push(`<g fill="#ffffff" stroke="#0c006e" stroke-width="${sw}">${rects.join('')}</g>`);
   }
   if (smooths.length > 0) {
     const circs = [];
@@ -3513,7 +3513,7 @@ function bindEvents() {
     if (!doc) return;
     const hex = normalizeHex(ui.inpHexColor.value);
     if (!hex) {
-      showToast('颜色格式不正确', '请输入如 #2c9f78 的 6 位 HEX 色值', { error: true });
+      showToast('颜色格式不正确', '请输入如 #0C006E 的 6 位 HEX 色值', { error: true });
       return;
     }
     pushTraceHistory(doc, 'config');

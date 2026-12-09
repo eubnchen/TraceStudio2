@@ -31,13 +31,13 @@
   --key-drop: rgba(60, 50, 40, 0.10);
   --desk-dot: rgba(118, 110, 98, 0.24);
   --grille-dot: rgba(145, 139, 130, 0.50);
-  /* Braun 三色功能键 */
-  --green: #2c9f78;
-  --green-hi: #3cb78d;
-  --green-lip: #1d6f53;
+  /* 三色功能键（主强调色 #0C006E 深靛蓝，与轻绘绿色区分） */
+  --green: #0c006e;
+  --green-hi: #1b0f94;
+  --green-lip: #060040;
   --green-ink: #ffffff;
-  --green-soft: #dcefe6;
-  --green-text: #1c6f53;
+  --green-soft: #e4e2f5;
+  --green-text: #0c006e;
   --amber: #ecb22e;
   --amber-hi: #f3c24a;
   --amber-bot: #e5a81c;
@@ -48,13 +48,13 @@
   --red-bot: #d43e2d;
   --red-lip: #a52c1f;
   --graphite: #2a2a29;
-  --home-top: #ebf5f0;
-  --home-bot: #dcece4;
-  --home-lip: #b7cfc4;
-  --home-ink: #1e7356;
-  --kbtn-on-top: #ebf5f0;
-  --kbtn-on-bot: #dfeee7;
-  --kbtn-on-lip: #a9cbbd;
+  --home-top: #eeedf9;
+  --home-bot: #e1dff4;
+  --home-lip: #b8b3de;
+  --home-ink: #0c006e;
+  --kbtn-on-top: #eeedf9;
+  --kbtn-on-bot: #e2e0f5;
+  --kbtn-on-lip: #aba5da;
   --mono: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
 }
@@ -89,12 +89,12 @@
   --key-drop: rgba(0, 0, 0, 0.34);
   --desk-dot: rgba(255, 255, 255, 0.08);
   --grille-dot: rgba(255, 255, 255, 0.16);
-  --green: #32b488;
-  --green-hi: #41c99b;
-  --green-lip: #195f47;
-  --green-ink: #072219;
-  --green-soft: rgba(50, 180, 136, 0.18);
-  --green-text: #7ee8c4;
+  --green: #3326c8;
+  --green-hi: #473ae0;
+  --green-lip: #140c70;
+  --green-ink: #ffffff;
+  --green-soft: rgba(98, 90, 232, 0.24);
+  --green-text: #a9a4ff;
   --amber: #f0bc42;
   --amber-hi: #f6cb61;
   --amber-bot: #e5ae2c;
@@ -105,13 +105,13 @@
   --red-bot: #db4835;
   --red-lip: #94261a;
   --graphite: #151513;
-  --home-top: #2b3f37;
-  --home-bot: #22332c;
-  --home-lip: #101915;
-  --home-ink: #6be4bb;
-  --kbtn-on-top: #2b4239;
-  --kbtn-on-bot: #22352e;
-  --kbtn-on-lip: #12201b;
+  --home-top: #262447;
+  --home-bot: #1e1c3a;
+  --home-lip: #0d0c1c;
+  --home-ink: #b3aeff;
+  --kbtn-on-top: #26244c;
+  --kbtn-on-bot: #1e1c3e;
+  --kbtn-on-lip: #0e0d20;
 }
 
 * {
@@ -224,7 +224,7 @@ html, body {
   background: linear-gradient(180deg, var(--green-hi) 0%, var(--green) 100%);
   box-shadow:
     0 2px 0 var(--green-lip),
-    0 3px 7px rgba(29, 111, 83, 0.24),
+    0 3px 7px rgba(12, 0, 110, 0.28),
     inset 0 1px 0 rgba(255, 255, 255, 0.34);
   color: var(--green-ink);
 }
@@ -278,7 +278,7 @@ html, body {
   height: 5px;
   border-radius: 50%;
   background: var(--green);
-  box-shadow: 0 0 6px rgba(44, 159, 120, 0.82);
+  box-shadow: 0 0 6px rgba(12, 0, 110, 0.72);
 }
 
 .grille {
@@ -419,7 +419,7 @@ body.is-mac .traffic-spacer {
   font-weight: 700;
 }
 [data-theme="dark"] .vkey.pressed {
-  box-shadow: 0 0.5px 0 #0e0d0c, inset 0 1.5px 4px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(50, 180, 136, 0.34);
+  box-shadow: 0 0.5px 0 #0e0d0c, inset 0 1.5px 4px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(98, 90, 232, 0.45);
 }
 .vkey.pressed .led { display: inline-block; }
 .vkey .n {
@@ -522,7 +522,7 @@ body.is-mac .traffic-spacer {
   position: absolute;
   left: 0; top: 0; bottom: 0;
   border-radius: 5px;
-  background: linear-gradient(90deg, rgba(44, 159, 120, 0.16), rgba(44, 159, 120, 0.40));
+  background: linear-gradient(90deg, rgba(12, 0, 110, 0.14), rgba(12, 0, 110, 0.38));
 }
 .touchbar .thumb {
   position: absolute;
@@ -531,7 +531,7 @@ body.is-mac .traffic-spacer {
   height: 22px;
   border-radius: 3px;
   background: var(--green);
-  box-shadow: 0 0 8px rgba(44, 159, 120, 0.65);
+  box-shadow: 0 0 8px rgba(12, 0, 110, 0.58);
 }
 .touchbar .val {
   font-family: var(--mono);
@@ -954,7 +954,7 @@ body.is-mac .traffic-spacer {
 }
 .split-badge.vec {
   right: 10px;
-  background: rgba(44, 159, 120, 0.92);
+  background: rgba(12, 0, 110, 0.92);
   color: #ffffff;
 }
 
@@ -1042,7 +1042,7 @@ body.is-mac .traffic-spacer {
 .drop-overlay {
   position: absolute;
   inset: 0;
-  background: rgba(44, 159, 120, 0.14);
+  background: rgba(12, 0, 110, 0.12);
   backdrop-filter: blur(2px);
   display: flex;
   align-items: center;
@@ -1240,8 +1240,8 @@ body.is-mac .traffic-spacer {
   border-radius: 5px;
   font-size: 10.5px;
   font-weight: 700;
-  color: #7ee8c4;
-  background: rgba(50, 180, 136, 0.16);
+  color: #a9a4ff;
+  background: rgba(98, 90, 232, 0.24);
 }
 
 /* ==================== 5. 右侧键帽检查器 ==================== */
@@ -1371,7 +1371,7 @@ body.is-mac .traffic-spacer {
 .preset:active { transform: translateY(1px); }
 .preset.picked {
   border-color: var(--green);
-  box-shadow: 0 0 0 1.5px rgba(44, 159, 120, 0.25), 0 1.5px 0 var(--green-lip);
+  box-shadow: 0 0 0 1.5px rgba(12, 0, 110, 0.24), 0 1.5px 0 var(--green-lip);
 }
 .preset .thumb {
   height: 35px;
@@ -1436,7 +1436,7 @@ body.is-mac .traffic-spacer {
   height: 4.5px;
   border-radius: 50%;
   background: var(--green);
-  box-shadow: 0 0 5px rgba(44, 159, 120, 0.8);
+  box-shadow: 0 0 5px rgba(12, 0, 110, 0.72);
 }
 .kbtn.on {
   color: var(--ink);
@@ -1447,7 +1447,7 @@ body.is-mac .traffic-spacer {
 }
 [data-theme="dark"] .kbtn.on {
   color: var(--green-text);
-  box-shadow: 0 0.5px 0 var(--kbtn-on-lip), inset 0 1px 2px rgba(0, 0, 0, 0.16), inset 0 0 0 1px rgba(50, 180, 136, 0.4);
+  box-shadow: 0 0.5px 0 var(--kbtn-on-lip), inset 0 1px 2px rgba(0, 0, 0, 0.16), inset 0 0 0 1px rgba(98, 90, 232, 0.48);
 }
 .kbtn.on .mini-led { display: inline-block; }
 
@@ -2015,7 +2015,7 @@ body.is-mac .traffic-spacer {
   background: rgba(255, 255, 255, 0.22);
 }
 [data-theme="dark"] .key.green .ret {
-  background: rgba(7, 34, 25, 0.20);
+  background: rgba(255, 255, 255, 0.18);
 }
 .reset-btn {
   width: 34px;
@@ -2129,12 +2129,12 @@ body.is-mac .traffic-spacer {
   font-weight: 700;
 }
 [data-theme="dark"] .ws-tab.pressed {
-  box-shadow: 0 0.5px 0 #0e0d0c, inset 0 1.5px 4px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(50, 180, 136, 0.36);
+  box-shadow: 0 0.5px 0 #0e0d0c, inset 0 1.5px 4px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(98, 90, 232, 0.46);
 }
 .ws-tab.pressed .ws-badge {
   background: linear-gradient(180deg, var(--green-hi), var(--green));
   color: var(--green-ink);
-  box-shadow: 0 1px 2px rgba(29, 111, 83, 0.30);
+  box-shadow: 0 1px 2px rgba(12, 0, 110, 0.34);
 }
 .ws-tab.pressed .led {
   display: inline-block;
@@ -2406,7 +2406,7 @@ body.is-mac .traffic-spacer {
 .col-marquee {
   position: absolute;
   border: 1.2px solid var(--green);
-  background: rgba(44, 159, 120, 0.12);
+  background: rgba(12, 0, 110, 0.11);
   pointer-events: none;
   z-index: 25;
 }
@@ -2535,7 +2535,7 @@ body.is-mac .traffic-spacer {
 .roi-box {
   position: absolute;
   border: 2px dashed var(--green);
-  background: rgba(44, 159, 120, 0.08);
+  background: rgba(12, 0, 110, 0.08);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.72);
 }
 .roi-box.sample {
@@ -2600,7 +2600,7 @@ body.is-mac .traffic-spacer {
   color: #f4f2ec;
 }
 .side-tag.vec {
-  background: rgba(44, 159, 120, 0.92);
+  background: rgba(12, 0, 110, 0.92);
   color: #ffffff;
 }
 
@@ -2698,7 +2698,7 @@ body.is-mac .traffic-spacer {
 }
 .col-grid-cell.drop-target::after {
   border: var(--grid-abw, 2.5px) dashed var(--green);
-  background: rgba(44, 159, 120, 0.14);
+  background: rgba(12, 0, 110, 0.12);
   z-index: 5;
 }
 .col-grid-cell.has-img {
@@ -2737,8 +2737,8 @@ body.is-mac .traffic-spacer {
   border-color: rgba(255, 255, 255, 0.12);
 }
 .col-grid-cell.active .col-grid-placeholder {
-  color: var(--green);
-  border-color: rgba(44, 159, 120, 0.45);
+  color: var(--green-text);
+  border-color: rgba(12, 0, 110, 0.45);
 }
 
 /* 画布边缘快捷加格按钮（锁定居中位移，避免 .key:active 覆盖 transform 导致跳位丢点击） */
@@ -2840,7 +2840,7 @@ body.is-mac .traffic-spacer {
 }
 .tthumb:hover {
   border-color: var(--green);
-  box-shadow: 0 0 0 1.5px rgba(44, 159, 120, 0.25);
+  box-shadow: 0 0 0 1.5px rgba(12, 0, 110, 0.24);
 }
 .tthumb img {
   display: block;
@@ -2858,7 +2858,7 @@ body.is-mac .traffic-spacer {
   line-height: 14px;
   border: none;
   border-radius: 3.5px;
-  background: rgba(44, 159, 120, 0.94);
+  background: rgba(12, 0, 110, 0.94);
   color: #fff;
   font-family: var(--mono);
   font-size: 8px;
@@ -2867,7 +2867,7 @@ body.is-mac .traffic-spacer {
   cursor: pointer;
 }
 .tthumb-svg:hover {
-  background: #1f805f;
+  background: #1b0f94;
 }
 
 /* 可点击精简快捷键黑色提示条 */
@@ -2893,7 +2893,7 @@ body.is-mac .traffic-spacer {
   background: rgba(255, 255, 255, 0.14);
 }
 .key-hud .hk-btn:active {
-  background: rgba(44, 159, 120, 0.42);
+  background: rgba(12, 0, 110, 0.55);
 }
 
 /* 彩色防跑色 & 浅色阴影增强行 */
@@ -3054,7 +3054,7 @@ body.is-mac .traffic-spacer {
 }
 /* 网格拖拽落点时让全局遮罩半透明穿透感更佳 */
 #app[data-col-mode="grid"] #colDropOverlay {
-  background: rgba(44, 159, 120, 0.06);
+  background: rgba(12, 0, 110, 0.06);
   backdrop-filter: none;
   pointer-events: none;
 }

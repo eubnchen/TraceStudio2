@@ -59,7 +59,7 @@ export const PRESETS = [
       <rect width="88" height="44" fill="#ffffff"/>
       <circle cx="44" cy="22" r="14" fill="#2b2a28"/>
       <circle cx="44" cy="22" r="10.5" fill="#ecb22e"/>
-      <path d="M34,26 L42,16 L49,23 L54,18 L57,26 Z" fill="#2c9f78"/>
+      <path d="M34,26 L42,16 L49,23 L54,18 L57,26 Z" fill="#0c006e"/>
       <rect x="27" y="23" width="34" height="5.5" rx="1.5" fill="#df4a38"/>
     </svg>`,
   },
@@ -108,7 +108,7 @@ export const PRESETS = [
       <defs><linearGradient id="ts-pg-scan" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d7d1c3"/><stop offset="1" stop-color="#ffffff"/></linearGradient></defs>
       <rect width="88" height="44" fill="url(#ts-pg-scan)"/>
       <path d="M22,29 C30,14 40,14 44,24 C48,32 58,28 66,14" fill="none" stroke="#2e2d2b" stroke-width="2.6" stroke-linecap="round"/>
-      <line x1="44" y1="0" x2="44" y2="44" stroke="#2c9f78" stroke-width="1.2" stroke-dasharray="2 2"/>
+      <line x1="44" y1="0" x2="44" y2="44" stroke="#0c006e" stroke-width="1.2" stroke-dasharray="2 2"/>
     </svg>`,
   },
   {
@@ -182,7 +182,7 @@ export const PRESETS = [
       smartColors: false,
     },
     thumb: `<svg viewBox="0 0 88 44" width="100%" height="100%">
-      <polygon points="0,0 48,0 34,26 0,20" fill="#2c9f78"/>
+      <polygon points="0,0 48,0 34,26 0,20" fill="#0c006e"/>
       <polygon points="48,0 88,0 88,24 34,26" fill="#ecb22e"/>
       <polygon points="0,20 34,26 42,44 0,44" fill="#2b2a28"/>
       <polygon points="34,26 88,24 88,44 42,44" fill="#df4a38"/>
@@ -213,7 +213,7 @@ export const PRESETS = [
     thumb: `<svg viewBox="0 0 88 44" width="100%" height="100%">
       <rect width="88" height="44" fill="#f3e5cf"/>
       <circle cx="62" cy="14" r="9" fill="#df4a38"/>
-      <path d="M0,30 Q26,12 52,26 T88,22 L88,44 L0,44 Z" fill="#2c9f78"/>
+      <path d="M0,30 Q26,12 52,26 T88,22 L88,44 L0,44 Z" fill="#0c006e"/>
       <path d="M0,36 Q32,26 62,36 T88,33 L88,44 L0,44 Z" fill="#2b2a28"/>
     </svg>`,
   },
@@ -240,10 +240,10 @@ export const PRESETS = [
       <rect x="36" y="10" width="8" height="8" fill="#df4a38"/>
       <rect x="44" y="10" width="8" height="8" fill="#ecb22e"/>
       <rect x="52" y="10" width="8" height="8" fill="#ecb22e"/>
-      <rect x="28" y="18" width="8" height="8" fill="#2c9f78"/>
+      <rect x="28" y="18" width="8" height="8" fill="#0c006e"/>
       <rect x="36" y="18" width="16" height="8" fill="#2b2a28"/>
-      <rect x="52" y="18" width="8" height="8" fill="#2c9f78"/>
-      <rect x="36" y="26" width="16" height="8" fill="#2c9f78"/>
+      <rect x="52" y="18" width="8" height="8" fill="#0c006e"/>
+      <rect x="36" y="26" width="16" height="8" fill="#0c006e"/>
     </svg>`,
   },
 ];
