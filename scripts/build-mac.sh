@@ -11,9 +11,10 @@ VERSION="$(python3 -c "import json; print(json.load(open('$REPO_DIR/version.json
 BUILD_NO="$(python3 -c "import json; print(json.load(open('$REPO_DIR/version.json'))['build'])")"
 APP_NAME="描摹工作台 TraceStudio2"
 EXEC_NAME="TraceStudio2"
-OUT_DIR="$PROJECT_HOME/发布/v$VERSION"
+OUT_DIR="${OUT_DIR_OVERRIDE:-$PROJECT_HOME/发布/v$VERSION}"
 APP_BUNDLE="$OUT_DIR/$APP_NAME.app"
 ZIP_OUT="$OUT_DIR/TraceStudio2-v${VERSION}-macos-arm64.zip"
+SKIP_ZIP="${SKIP_ZIP:-0}"
 
 if [[ ! -x "$VTRACER_BIN" ]]; then
   echo "缺少 $VTRACER_BIN，请先运行 zsh scripts/fetch-vtracer.sh 下载 VTracer 1.0.0 引擎。" >&2
@@ -129,13 +130,18 @@ codesign --force --sign - "$STAGE_APP"
 codesign --verify --deep --strict "$STAGE_APP"
 
 mkdir -p "$OUT_DIR"
-rm -rf "$APP_BUNDLE" "$ZIP_OUT"
-# 直接从 /tmp 无 iCloud 扩展属性的 $STAGE_APP 打包 .zip，确保 GitHub 分发包签名零 detritus
-COPYFILE_DISABLE=1 ditto -c -k --norsrc --noextattr --keepParent "$STAGE_APP" "$ZIP_OUT"
+rm -rf "$APP_BUNDLE"
+if [[ "$SKIP_ZIP" != "1" ]]; then
+  rm -f "$ZIP_OUT"
+  # 直接从 /tmp 无 iCloud 扩展属性的 $STAGE_APP 打包 .zip，确保 GitHub 分发包签名零 detritus
+  COPYFILE_DISABLE=1 ditto -c -k --norsrc --noextattr --keepParent "$STAGE_APP" "$ZIP_OUT"
+fi
 ditto --norsrc --noextattr "$STAGE_APP" "$APP_BUNDLE"
 xattr -d com.apple.FinderInfo "$APP_BUNDLE" 2>/dev/null || true
 codesign --verify --deep --strict "$APP_BUNDLE" || true
 
 echo "==> 打包完成："
 echo "  · 应用包: $APP_BUNDLE ($(du -sh "$APP_BUNDLE" | awk '{print $1}'))"
-echo "  · 压缩包: $ZIP_OUT ($(du -sh "$ZIP_OUT" | awk '{print $1}'))"
+if [[ "$SKIP_ZIP" != "1" ]]; then
+  echo "  · 压缩包: $ZIP_OUT ($(du -sh "$ZIP_OUT" | awk '{print $1}'))"
+fi

@@ -28,7 +28,7 @@ internal sealed class MainForm : Form
     private static readonly string AppVersion =
         typeof(MainForm).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0]
         ?? typeof(MainForm).Assembly.GetName().Version?.ToString(3)
-        ?? "1.1.0";
+        ?? "1.3.0";
 
     private static readonly HashSet<string> SupportedExts = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -82,11 +82,12 @@ internal sealed class MainForm : Form
             "TraceStudio2");
 
         Text = "描摹工作台 TraceStudio2";
+        AutoScaleMode = AutoScaleMode.Dpi;
         Width = 1440;
         Height = 900;
         MinimumSize = new Size(1040, 680);
         StartPosition = FormStartPosition.CenterScreen;
-        BackColor = Color.FromArgb(0xE8, 0xE5, 0xDC);
+        BackColor = Color.FromArgb(0xF7, 0xF8, 0xFA);
         KeyPreview = true;
         RestoreWindowBounds();
 
@@ -127,6 +128,7 @@ internal sealed class MainForm : Form
 
         var env = await CoreWebView2Environment.CreateAsync(null, userData);
         await _webView.EnsureCoreWebView2Async(env);
+        _webView.ZoomFactor = 1.0;
 
         var core = _webView.CoreWebView2;
         core.Settings.IsStatusBarEnabled = false;
@@ -1091,7 +1093,7 @@ internal sealed class MainForm : Form
 
     private void ApplyTitleBarTheme(bool dark)
     {
-        BackColor = dark ? Color.FromArgb(0x1E, 0x1E, 0x22) : Color.FromArgb(0xE8, 0xE5, 0xDC);
+        BackColor = dark ? Color.FromArgb(0x14, 0x15, 0x18) : Color.FromArgb(0xF7, 0xF8, 0xFA);
         int val = dark ? 1 : 0;
         _ = DwmSetWindowAttribute(Handle, 20, ref val, sizeof(int));
         _ = DwmSetWindowAttribute(Handle, 19, ref val, sizeof(int));

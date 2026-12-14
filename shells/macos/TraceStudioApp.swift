@@ -1303,7 +1303,7 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.minSize = NSSize(width: 980, height: 640)
-        window.backgroundColor = NSColor(srgbRed: 0.937, green: 0.929, blue: 0.914, alpha: 1.0)
+        window.backgroundColor = NSColor(srgbRed: 0.969, green: 0.973, blue: 0.980, alpha: 1.0)
         window.delegate = self
         window.setFrameAutosaveName("TraceStudio2MainWindow")
         if window.frame.width < 980 || window.frame.height < 640 {
@@ -1627,10 +1627,10 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
             let theme = (data["theme"] as? String) == "dark" ? "dark" : "light"
             if theme == "dark" {
                 window.appearance = NSAppearance(named: .darkAqua)
-                window.backgroundColor = NSColor(srgbRed: 0.149, green: 0.145, blue: 0.133, alpha: 1.0)
+                window.backgroundColor = NSColor(srgbRed: 0.078, green: 0.082, blue: 0.094, alpha: 1.0)
             } else {
                 window.appearance = NSAppearance(named: .aqua)
-                window.backgroundColor = NSColor(srgbRed: 0.937, green: 0.929, blue: 0.914, alpha: 1.0)
+                window.backgroundColor = NSColor(srgbRed: 0.969, green: 0.973, blue: 0.980, alpha: 1.0)
             }
             resolveJS(id: id, ok: true, payload: ["ok": true])
         case "readClipboardImages":

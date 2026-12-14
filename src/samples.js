@@ -52,8 +52,8 @@ export function createRoasterySamplePng() {
   ctx.arc(cx + 58, cy - 48, 82, 0, Math.PI * 2);
   ctx.fill();
 
-  // 远山（深靛蓝 #0C006E）
-  ctx.fillStyle = '#0c006e';
+  // 远山（Apple Studio Blue）
+  ctx.fillStyle = '#2563eb';
   ctx.beginPath();
   ctx.moveTo(cx - 220, cy + 78);
   ctx.lineTo(cx - 108, cy - 68);

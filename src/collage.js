@@ -2,6 +2,7 @@
 import { bridge, formatPlatformText } from './bridge.js';
 import { formatNum } from './svg-engine.js';
 import { BASIC_TWO_TEMPLATES, GRID_TEMPLATES, renderTemplateThumbSvg } from './grid-templates.js';
+import { attachVernierZoom } from './liquid-glass.js';
 
 const $ = (id) => document.getElementById(id);
 const MIN_ZOOM = 0.05;
@@ -29,6 +30,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     cellClear: $('colCellClear'),
     cellRotL90: $('colCellRotL90'),
     cellRotR90: $('colCellRotR90'),
+    cellFlipH: $('colCellFlipH'),
+    cellFlipV: $('colCellFlipV'),
     cellFitGrp: $('colCellFitGrp'),
     cellZoomRow: $('colCellZoomRow'),
     cellZoom: $('colCellZoom'),
@@ -59,7 +62,22 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     actGrid: $('colActGrid'),
     actMirror2x2: $('colActMirror2x2'),
     actFitBoard: $('colActFitBoard'),
+    actCompact: $('colActCompact'),
     alignGroup: $('colAlignGroup'),
+    toolAlign: $('colToolAlign'),
+    alignPopover: $('colAlignPopover'),
+    alignGridAll: $('colAlignGridAll'),
+    alignGridCols: $('colAlignGridCols'),
+    alignGridRows: $('colAlignGridRows'),
+    alignGridCenter: $('colAlignGridCenter'),
+    alignGridTrim: $('colAlignGridTrim'),
+    alignGridContain: $('colAlignGridContain'),
+    alignGridFill: $('colAlignGridFill'),
+    alignCompactBtn: $('colAlignCompactBtn'),
+    distH: $('colDistH'),
+    distV: $('colDistV'),
+    sameW: $('colSameW'),
+    sameH: $('colSameH'),
     btnSnap: $('colBtnSnap'),
     zoomTouchbar: $('colZoomTouchbar'),
     zoomTrack: $('colZoomTrack'),
@@ -68,8 +86,11 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     zoomVal: $('colZoomVal'),
     btnZoomFit: $('colBtnZoomFit'),
     toolDup: $('colToolDup'),
+    toolRotL: $('colToolRotL'),
     toolFlipH: $('colToolFlipH'),
+    toolFlipV: $('colToolFlipV'),
     toolRotate: $('colToolRotate'),
+    toolCrop: $('colToolCrop'),
     toolUndo: $('colToolUndo'),
     toolRedo: $('colToolRedo'),
     toolDelete: $('colToolDelete'),
@@ -102,6 +123,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     btnSwapWH: $('colBtnSwapWH'),
     bgPicker: $('colBgPicker'),
     inpBgColor: $('colInpBgColor'),
+    inpGap: $('colInpGap'),
+    valGap: $('colValGap'),
     inpRadius: $('colInpRadius'),
     valRadius: $('colValRadius'),
     togShadow: $('colTogShadow'),
@@ -160,6 +183,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       panY: 0,
       freeZoom: false,
       flipH: prev ? Boolean(prev.flipH) : false,
+      flipV: prev ? Boolean(prev.flipV) : false,
       rot: prev ? (prev.rot || 0) : 0,
     };
   }
@@ -175,9 +199,11 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     boardH: 900,
     presetKey: '4:3',
     bg: 'transparent',      // 'transparent' | '#rrggbb'
+    gap: 14,                // 自由拼图自动排布/一键紧凑整理间距 (px)
     radius: 0,
     shadow: false,
     snap: true,
+    alignPopOpen: false,
     trayOpen: true,
     zoom: 0.45,
     panX: 0,
@@ -187,6 +213,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     localAssets: [],        // 仅在拼图模式单独导入的本地图片/SVG
     gridCells: initialCells,
     activeCellId: initialCells[0].id,
+    wholeSelected: false,
+    cropRect: null,         // { x, y, w, h } 交互式整体裁切框（画布像素坐标）
     hoverDropCellId: null,
     tplCount: 3,
     tplId: '2-lr',
@@ -228,6 +256,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       boardH: state.boardH,
       presetKey: state.presetKey,
       bg: state.bg,
+      gap: state.gap,
       radius: state.radius,
       shadow: state.shadow,
       gridCells: state.gridCells.map((c) => ({ ...c })),
@@ -244,6 +273,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     state.boardH = snap.boardH;
     if (snap.presetKey !== undefined) state.presetKey = snap.presetKey;
     if (snap.bg !== undefined) state.bg = snap.bg;
+    if (snap.gap !== undefined) state.gap = snap.gap;
     if (snap.radius !== undefined) state.radius = snap.radius;
     if (snap.shadow !== undefined) state.shadow = snap.shadow;
     if (Array.isArray(snap.gridCells)) {
@@ -253,6 +283,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     if (snap.tplId !== undefined) state.tplId = snap.tplId;
     state.items = snap.items.map((it) => ({ ...it }));
     state.selectedIds = new Set(snap.selectedIds);
+    state.wholeSelected = false;
+    state.cropRect = null;
     syncModeDom();
   }
 
@@ -279,9 +311,451 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     if (state.mode === m) return;
     state.mode = m;
     state.hoverDropCellId = null;
+    state.wholeSelected = false;
+    state.cropRect = null;
+    setAlignPopover(false);
+    el.viewport.classList.remove('single-cell-mod', 'seam-hover', 'seam-dragging');
+    el.viewport.style.cursor = '';
     syncModeDom();
     syncAll();
     if (state.active) requestAnimationFrame(() => applyTransform());
+  }
+
+  function normalizeDeg(deg) {
+    let r = (deg || 0) % 360;
+    if (r > 180) r -= 360;
+    if (r <= -180) r += 360;
+    if (Math.abs(r - Math.round(r)) < 1e-4) r = Math.round(r);
+    return r === 0 ? 0 : Number(r.toFixed(1));
+  }
+
+  function isSingleCellMod(e) {
+    return Boolean(e && (e.shiftKey || (e.ctrlKey && !e.metaKey)));
+  }
+
+  function selectWholeBoard() {
+    state.cropRect = null;
+    state.wholeSelected = true;
+    if (state.mode === 'free') {
+      state.selectedIds = new Set(state.items.map((it) => it.id));
+    }
+    renderBoard();
+    syncInspector();
+  }
+
+  function rotateWholeCanvas(deltaDeg) {
+    state.cropRect = null;
+    const oldW = state.boardW;
+    const oldH = state.boardH;
+    const newW = oldH;
+    const newH = oldW;
+    const cw = deltaDeg > 0;
+    pushUndo();
+    if (state.mode === 'grid') {
+      for (const c of state.gridCells) {
+        const a = c.assetId ? assetPool.get(c.assetId) : null;
+        const r0 = a ? computeCellImageRect(c, a, oldW, oldH) : null;
+        const ox = c.x, oy = c.y, ow = c.w, oh = c.h;
+        const px0 = c.panX || 0;
+        const py0 = c.panY || 0;
+        if (cw) {
+          c.x = 1 - (oy + oh);
+          c.y = ox;
+          c.panX = -py0;
+          c.panY = px0;
+        } else {
+          c.x = oy;
+          c.y = 1 - (ox + ow);
+          c.panX = py0;
+          c.panY = -px0;
+        }
+        c.w = oh;
+        c.h = ow;
+        c.rot = normalizeDeg((c.rot || 0) + deltaDeg);
+        if (a && r0) {
+          const baseNew = computeCellBaseSize(c, a, newW, newH);
+          const sx = r0.iw / Math.max(1, baseNew.baseW);
+          const sy = r0.ih / Math.max(1, baseNew.baseH);
+          c.scaleX = Math.abs(sx - 1) < 1e-4 ? 1 : sx;
+          c.scaleY = Math.abs(sy - 1) < 1e-4 ? 1 : sy;
+          c.scale = (c.scaleX + c.scaleY) / 2;
+        }
+      }
+      state.tplId = 'custom';
+    } else {
+      for (const it of state.items) {
+        const cx = it.x + it.w / 2;
+        const cy = it.y + it.h / 2;
+        const ncx = cw ? oldH - cy : cy;
+        const ncy = cw ? cx : oldW - cx;
+        it.x = Math.round(ncx - it.w / 2);
+        it.y = Math.round(ncy - it.h / 2);
+        it.rot = normalizeDeg((it.rot || 0) + deltaDeg);
+      }
+    }
+    state.boardW = newW;
+    state.boardH = newH;
+    state.presetKey = '';
+    syncAll();
+    fitCanvas();
+    showToast(`整体画布已${cw ? '顺' : '逆'}时针旋转 90°`, '', { undoable: true });
+  }
+
+  function flipWholeCanvas(axis) {
+    state.cropRect = null;
+    const isH = axis === 'h';
+    pushUndo();
+    if (state.mode === 'grid') {
+      for (const c of state.gridCells) {
+        if (isH) {
+          c.x = 1 - (c.x + c.w);
+          c.panX = -(c.panX || 0);
+          if (c.assetId) {
+            c.flipH = !c.flipH;
+            c.rot = normalizeDeg(-(c.rot || 0));
+          }
+        } else {
+          c.y = 1 - (c.y + c.h);
+          c.panY = -(c.panY || 0);
+          if (c.assetId) {
+            c.flipV = !c.flipV;
+            c.rot = normalizeDeg(-(c.rot || 0));
+          }
+        }
+      }
+      state.tplId = 'custom';
+    } else {
+      for (const it of state.items) {
+        if (isH) {
+          it.x = Math.round(state.boardW - (it.x + it.w));
+          it.flipH = !it.flipH;
+        } else {
+          it.y = Math.round(state.boardH - (it.y + it.h));
+          it.flipV = !it.flipV;
+        }
+        it.rot = normalizeDeg(-(it.rot || 0));
+      }
+    }
+    syncAll();
+    showToast(`整体画布已${isH ? '水平' : '垂直'}镜像`, '', { undoable: true });
+  }
+
+  function computeContentCropBounds() {
+    const bw = state.boardW;
+    const bh = state.boardH;
+    let minX = bw, minY = bh, maxX = 0, maxY = 0;
+    let found = false;
+    const include = (x0, y0, x1, y1) => {
+      const cx0 = Math.max(0, Math.min(bw, x0));
+      const cy0 = Math.max(0, Math.min(bh, y0));
+      const cx1 = Math.max(0, Math.min(bw, x1));
+      const cy1 = Math.max(0, Math.min(bh, y1));
+      if (cx1 - cx0 < 1 || cy1 - cy0 < 1) return;
+      minX = Math.min(minX, cx0);
+      minY = Math.min(minY, cy0);
+      maxX = Math.max(maxX, cx1);
+      maxY = Math.max(maxY, cy1);
+      found = true;
+    };
+    if (state.mode === 'grid') {
+      for (const c of state.gridCells) {
+        const a = c.assetId ? assetPool.get(c.assetId) : null;
+        if (!a) continue;
+        const r = computeCellImageRect(c, a, bw, bh);
+        const box = itemAABB({ x: r.cx + r.ix, y: r.cy + r.iy, w: r.iw, h: r.ih, rot: c.rot || 0 });
+        include(Math.max(r.cx, box.minX), Math.max(r.cy, box.minY), Math.min(r.cx + r.cw, box.maxX), Math.min(r.cy + r.ch, box.maxY));
+      }
+    } else {
+      for (const it of state.items) {
+        const box = itemAABB(it);
+        include(box.minX, box.minY, box.maxX, box.maxY);
+      }
+    }
+    if (!found || maxX - minX < 32 || maxY - minY < 32) return null;
+    const x = Math.floor(minX);
+    const y = Math.floor(minY);
+    const w = Math.min(bw - x, Math.ceil(maxX) - x);
+    const h = Math.min(bh - y, Math.ceil(maxY) - y);
+    return { x, y, w, h };
+  }
+
+  function setAlignPopover(open) {
+    state.alignPopOpen = Boolean(open);
+    el.alignPopover?.classList.toggle('hidden', !state.alignPopOpen);
+    el.toolAlign?.classList.toggle('active-green', state.alignPopOpen);
+    el.toolAlign?.setAttribute('aria-expanded', String(state.alignPopOpen));
+  }
+
+  function equalizeGridAxis(axis) {
+    const startKey = axis === 'x' ? 'x' : 'y';
+    const sizeKey = axis === 'x' ? 'w' : 'h';
+    const orthStart = axis === 'x' ? 'y' : 'x';
+    const orthSize = axis === 'x' ? 'h' : 'w';
+    const eps = 1e-3;
+
+    const orthOverlap = (a, b) => {
+      const s = Math.max(a[orthStart], b[orthStart]);
+      const e = Math.min(a[orthStart] + a[orthSize], b[orthStart] + b[orthSize]);
+      return e - s;
+    };
+
+    const centerOf = (c) => c[startKey] + c[sizeKey] / 2;
+    const isBefore = (o, c) => orthOverlap(c, o) > 0.02 && centerOf(o) < centerOf(c) - 0.02 && o[startKey] < c[startKey] - 0.01;
+    const isAfter = (o, c) => orthOverlap(c, o) > 0.02 && centerOf(o) > centerOf(c) + 0.02 && (o[startKey] + o[sizeKey]) > (c[startKey] + c[sizeKey]) + 0.01;
+
+    // 1. 吸附无邻居的外侧边界到 0 或 1（修补 Ctrl/Shift 拖单格留出的边缘空隙）
+    for (const c of state.gridCells) {
+      const cEnd = c[startKey] + c[sizeKey];
+      const hasBefore = state.gridCells.some((o) => o !== c && isBefore(o, c));
+      const hasAfter = state.gridCells.some((o) => o !== c && isAfter(o, c));
+      if (!hasBefore) {
+        c[startKey] = 0;
+        c[sizeKey] = Math.max(0.04, cEnd);
+      }
+      if (!hasAfter) {
+        c[sizeKey] = Math.max(0.04, 1 - c[startKey]);
+      }
+    }
+
+    // 2. 同时闭合相邻格之间的空隙与重叠（按中心顺序找到紧邻后继格，拉齐到共同中点）
+    for (let i = 0; i < state.gridCells.length; i++) {
+      const a = state.gridCells[i];
+      const aCenter = centerOf(a);
+      let nearest = null;
+      let minDist = Infinity;
+      for (let j = 0; j < state.gridCells.length; j++) {
+        if (i === j) continue;
+        const b = state.gridCells[j];
+        if (!isAfter(b, a)) continue;
+        const dist = centerOf(b) - aCenter;
+        if (dist < minDist) {
+          minDist = dist;
+          nearest = b;
+        }
+      }
+      if (nearest) {
+        const aEnd = a[startKey] + a[sizeKey];
+        const bStart = nearest[startKey];
+        if (Math.abs(bStart - aEnd) > eps) {
+          const lo = a[startKey] + 0.04;
+          const hi = nearest[startKey] + nearest[sizeKey] - 0.04;
+          if (hi > lo) {
+            const mid = Math.max(lo, Math.min(hi, (aEnd + bStart) / 2));
+            const bEnd = nearest[startKey] + nearest[sizeKey];
+            a[sizeKey] = Math.max(0.04, mid - a[startKey]);
+            nearest[startKey] = mid;
+            nearest[sizeKey] = Math.max(0.04, bEnd - mid);
+          }
+        }
+      }
+    }
+
+    // 3. 聚类并均分所有内部网格线
+    const raw = [0, 1];
+    for (const c of state.gridCells) {
+      raw.push(c[startKey], c[startKey] + c[sizeKey]);
+    }
+    raw.sort((a, b) => a - b);
+    const clusters = [];
+    for (const v of raw) {
+      const last = clusters[clusters.length - 1];
+      if (!last || Math.abs(v - last.rep) > 0.06) {
+        clusters.push({ sum: v, count: 1, rep: v, fixed: v <= eps ? 0 : (v >= 1 - eps ? 1 : null) });
+      } else {
+        last.sum += v;
+        last.count += 1;
+        last.rep = last.sum / last.count;
+        if (v <= eps) last.fixed = 0;
+        else if (v >= 1 - eps) last.fixed = 1;
+      }
+    }
+    const stops = clusters.map((cl, idx) => {
+      if (cl.fixed !== null) return cl.fixed;
+      if (idx === 0) return 0;
+      if (idx === clusters.length - 1) return 1;
+      return idx / Math.max(1, clusters.length - 1);
+    });
+    const mapCoord = (val) => {
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < clusters.length; i++) {
+        const d = Math.abs(val - clusters[i].rep);
+        if (d < bestDist) { bestDist = d; bestIdx = i; }
+      }
+      return stops[bestIdx];
+    };
+    const MIN_SPAN = 0.04;
+    for (const c of state.gridCells) {
+      const ns = mapCoord(c[startKey]);
+      let ne = mapCoord(c[startKey] + c[sizeKey]);
+      if (ne - ns < MIN_SPAN) {
+        const idx = stops.indexOf(ns);
+        ne = idx >= 0 && idx + 1 < stops.length ? stops[idx + 1] : Math.min(1, ns + MIN_SPAN);
+      }
+      c[startKey] = ns;
+      c[sizeKey] = Math.max(MIN_SPAN, ne - ns);
+    }
+  }
+
+  function alignGridCells(action) {
+    setAlignPopover(false);
+    if (state.mode !== 'grid' || state.gridCells.length === 0) return;
+    if (action === 'trim') {
+      const bounds = computeContentCropBounds();
+      if (!bounds) {
+        showToast('当前画布暂无可自动裁切的图片内容');
+        return;
+      }
+      state.cropRect = bounds;
+      applyCrop();
+      return;
+    }
+    pushUndo();
+    if (action === 'all') {
+      equalizeGridAxis('x');
+      equalizeGridAxis('y');
+      for (const c of state.gridCells) {
+        if (Math.abs(Math.round(c.rot || 0)) % 90 !== 0) c.rot = 0;
+        c.panX = 0; c.panY = 0; c.scale = 1; c.scaleX = 1; c.scaleY = 1; c.freeZoom = false;
+      }
+      state.tplId = 'custom';
+      syncAll();
+      showToast('已一键规整全部格线与图片', '', { undoable: true });
+      return;
+    }
+    if (action === 'cols') {
+      equalizeGridAxis('x');
+      state.tplId = 'custom';
+      syncAll();
+      showToast('已均分对齐全部列宽', '', { undoable: true });
+      return;
+    }
+    if (action === 'rows') {
+      equalizeGridAxis('y');
+      state.tplId = 'custom';
+      syncAll();
+      showToast('已均分对齐全部行高', '', { undoable: true });
+      return;
+    }
+    if (action === 'center') {
+      for (const c of state.gridCells) { c.panX = 0; c.panY = 0; }
+      syncAll();
+      showToast('所有格内图片已居中对齐', '', { undoable: true });
+      return;
+    }
+    if (action === 'contain' || action === 'stretch') {
+      for (const c of state.gridCells) {
+        c.fit = action;
+        c.freeZoom = false;
+        c.scale = 1; c.scaleX = 1; c.scaleY = 1; c.panX = 0; c.panY = 0;
+      }
+      syncAll();
+      showToast(action === 'contain' ? '全部格子已切换为完整显示' : '全部格子已切换为填满格子', '', { undoable: true });
+    }
+  }
+
+  function enterCropMode() {
+    setAlignPopover(false);
+    if (state.cropRect) {
+      cancelCrop();
+      return;
+    }
+    state.cropRect = { x: 0, y: 0, w: state.boardW, h: state.boardH };
+    renderSeamGuide(null);
+    el.viewport.classList.remove('single-cell-mod', 'seam-hover', 'seam-dragging');
+    el.viewport.style.cursor = '';
+    renderBoard();
+    syncInspector();
+  }
+
+  function cancelCrop() {
+    if (!state.cropRect) return;
+    state.cropRect = null;
+    renderBoard();
+    syncInspector();
+  }
+
+  function applyCrop() {
+    const cr = state.cropRect;
+    if (!cr) return;
+    const oldW = state.boardW;
+    const oldH = state.boardH;
+    const rx = Math.max(0, Math.min(oldW - 32, Math.round(cr.x)));
+    const ry = Math.max(0, Math.min(oldH - 32, Math.round(cr.y)));
+    const rw = Math.max(32, Math.min(oldW - rx, Math.round(cr.w)));
+    const rh = Math.max(32, Math.min(oldH - ry, Math.round(cr.h)));
+    if (rx === 0 && ry === 0 && rw === oldW && rh === oldH) {
+      cancelCrop();
+      showToast('画布尺寸未变化');
+      return;
+    }
+    if (state.mode === 'grid') {
+      const prepared = [];
+      for (const c of state.gridCells) {
+        const cx0 = c.x * oldW;
+        const cy0 = c.y * oldH;
+        const cx1 = (c.x + c.w) * oldW;
+        const cy1 = (c.y + c.h) * oldH;
+        const nx0 = Math.max(cx0, rx);
+        const ny0 = Math.max(cy0, ry);
+        const nx1 = Math.min(cx1, rx + rw);
+        const ny1 = Math.min(cy1, ry + rh);
+        if (nx1 - nx0 < 2 || ny1 - ny0 < 2) continue;
+        const a = c.assetId ? assetPool.get(c.assetId) : null;
+        const r0 = a ? computeCellImageRect(c, a, oldW, oldH) : null;
+        prepared.push({ c, nx0, ny0, nx1, ny1, a, r0 });
+      }
+      if (prepared.length === 0) {
+        showToast('裁切区域内没有有效格子');
+        return;
+      }
+      pushUndo();
+      const kept = [];
+      for (const p of prepared) {
+        const { c, nx0, ny0, nx1, ny1, a, r0 } = p;
+        const imgWorldCx = r0 ? r0.cx + r0.cw / 2 + (c.panX || 0) : 0;
+        const imgWorldCy = r0 ? r0.cy + r0.ch / 2 + (c.panY || 0) : 0;
+        c.x = (nx0 - rx) / rw;
+        c.y = (ny0 - ry) / rh;
+        c.w = (nx1 - nx0) / rw;
+        c.h = (ny1 - ny0) / rh;
+        c.freeZoom = false;
+        if (a && r0) {
+          const newCellCx = (nx0 - rx) + (nx1 - nx0) / 2;
+          const newCellCy = (ny0 - ry) + (ny1 - ny0) / 2;
+          const baseNew = computeCellBaseSize(c, a, rw, rh);
+          c.panX = (imgWorldCx - rx) - newCellCx;
+          c.panY = (imgWorldCy - ry) - newCellCy;
+          const sx = r0.iw / Math.max(1, baseNew.baseW);
+          const sy = r0.ih / Math.max(1, baseNew.baseH);
+          c.scaleX = Math.abs(sx - 1) < 1e-4 ? 1 : sx;
+          c.scaleY = Math.abs(sy - 1) < 1e-4 ? 1 : sy;
+          c.scale = (c.scaleX + c.scaleY) / 2;
+        } else {
+          c.panX = 0;
+          c.panY = 0;
+        }
+        kept.push(c);
+      }
+      state.gridCells = kept;
+      if (!kept.some((c) => c.id === state.activeCellId)) {
+        state.activeCellId = kept[0].id;
+      }
+      state.tplId = 'custom';
+    } else {
+      pushUndo();
+      for (const it of state.items) {
+        it.x = Math.round(it.x - rx);
+        it.y = Math.round(it.y - ry);
+      }
+    }
+    state.boardW = rw;
+    state.boardH = rh;
+    state.presetKey = '';
+    state.cropRect = null;
+    syncAll();
+    fitCanvas();
+    showToast(`已裁切画布为 ${rw} × ${rh} px`, '', { undoable: true });
   }
 
   // ==================== 网格拼图核心计算与操作 ====================
@@ -365,37 +839,51 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
 
     const nx = bx / state.boardW;
     const ny = by / state.boardH;
-    const tolX = Math.max(0.004, 7.5 / Math.max(1, state.zoom * state.boardW));
-    const tolY = Math.max(0.004, 7.5 / Math.max(1, state.zoom * state.boardH));
+    const tolX = Math.max(0.005, 9 / Math.max(1, state.zoom * state.boardW));
+    const tolY = Math.max(0.005, 9 / Math.max(1, state.zoom * state.boardH));
     const eps = 1e-3;
 
     if (singleOnly) {
-      const ac = activeCell();
-      if (!ac) return null;
-      let vSide = null, hSide = null;
-      if (ny >= ac.y - tolY && ny <= ac.y + ac.h + tolY) {
-        if (Math.abs(nx - ac.x) <= tolX) vSide = 'l';
-        else if (Math.abs(nx - (ac.x + ac.w)) <= tolX) vSide = 'r';
-      }
-      if (nx >= ac.x - tolX && nx <= ac.x + ac.w + tolX) {
-        if (Math.abs(ny - ac.y) <= tolY) hSide = 't';
-        else if (Math.abs(ny - (ac.y + ac.h)) <= tolY) hSide = 'b';
-      }
-      if (!vSide && !hSide) return null;
-      const cursor = vSide && hSide
-        ? ((vSide === 'l') === (hSide === 't') ? 'nwse-resize' : 'nesw-resize')
-        : (vSide ? 'ew-resize' : 'ns-resize');
-      return {
-        single: true,
-        cell: ac,
-        vSide,
-        hSide,
-        vPos: vSide === 'l' ? ac.x : (vSide === 'r' ? ac.x + ac.w : null),
-        hPos: hSide === 't' ? ac.y : (hSide === 'b' ? ac.y + ac.h : null),
-        vSpan: [ac.y, ac.y + ac.h],
-        hSpan: [ac.x, ac.x + ac.w],
-        cursor,
+      const checkCellEdge = (cell) => {
+        if (!cell) return null;
+        let vSide = null, hSide = null;
+        if (ny >= cell.y - tolY && ny <= cell.y + cell.h + tolY) {
+          if (Math.abs(nx - cell.x) <= tolX) vSide = 'l';
+          else if (Math.abs(nx - (cell.x + cell.w)) <= tolX) vSide = 'r';
+        }
+        if (nx >= cell.x - tolX && nx <= cell.x + cell.w + tolX) {
+          if (Math.abs(ny - cell.y) <= tolY) hSide = 't';
+          else if (Math.abs(ny - (cell.y + cell.h)) <= tolY) hSide = 'b';
+        }
+        if (!vSide && !hSide) return null;
+        const cursor = vSide && hSide
+          ? ((vSide === 'l') === (hSide === 't') ? 'nwse-resize' : 'nesw-resize')
+          : (vSide ? 'ew-resize' : 'ns-resize');
+        return {
+          single: true,
+          cell,
+          vSide,
+          hSide,
+          vPos: vSide === 'l' ? cell.x : (vSide === 'r' ? cell.x + cell.w : null),
+          hPos: hSide === 't' ? cell.y : (hSide === 'b' ? cell.y + cell.h : null),
+          vSpan: [cell.y, cell.y + cell.h],
+          hSpan: [cell.x, cell.x + cell.w],
+          cursor,
+        };
       };
+      if (!state.wholeSelected) {
+        const hitActive = checkCellEdge(activeCell());
+        if (hitActive) return hitActive;
+      }
+      // 未紧贴当前激活格边框时，自动命中指针所在或最近的单个格子边框
+      const inside = hitTestGridCell(clientX, clientY);
+      const hitInside = checkCellEdge(inside);
+      if (hitInside) return hitInside;
+      for (let i = state.gridCells.length - 1; i >= 0; i--) {
+        const res = checkCellEdge(state.gridCells[i]);
+        if (res) return res;
+      }
+      return null;
     }
 
     // 找最近的内部竖边
@@ -587,6 +1075,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       state.activeCellId = added.id;
     }
     state.tplId = 'custom';
+    state.wholeSelected = false;
+    state.cropRect = null;
     syncAll();
   }
 
@@ -704,6 +1194,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     c.panY = 0;
     c.freeZoom = false;
     c.flipH = false;
+    c.flipV = false;
     c.rot = 0;
     syncAll();
     showToast(`已清空第 ${idxNum} 格图片`, state.gridCells.length > 1 ? '再按一次 Delete 可删格' : '', { undoable: true });
@@ -728,6 +1219,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     cell.panY = 0;
     cell.freeZoom = false;
     cell.flipH = false;
+    cell.flipV = false;
     cell.rot = 0;
   }
 
@@ -737,6 +1229,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     if (!target) target = state.gridCells[0];
     assignAssetToCell(target, asset);
     state.activeCellId = target.id;
+    state.wholeSelected = false;
+    state.cropRect = null;
     syncAll();
     return target;
   }
@@ -1021,8 +1515,9 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
   function layoutHorizontal({ recordUndo = true } = {}) {
     if (state.items.length === 0) return;
     if (recordUndo) pushUndo();
+    const gap = Math.max(0, state.gap || 0);
     const targetH = Math.max(64, Math.round(state.items[0].h));
-    let x = 0;
+    let x = gap;
     for (const it of state.items) {
       const a = assetPool.get(it.assetId);
       const aspect = a ? a.width / a.height : it.w / Math.max(1, it.h);
@@ -1030,11 +1525,11 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       it.h = targetH;
       it.w = Math.max(16, Math.round(targetH * aspect));
       it.x = x;
-      it.y = 0;
-      x += it.w;
+      it.y = gap;
+      x += it.w + gap;
     }
     state.boardW = Math.max(64, x);
-    state.boardH = Math.max(64, targetH);
+    state.boardH = Math.max(64, targetH + gap * 2);
     state.presetKey = '';
     syncAll();
     requestAnimationFrame(() => fitCanvas());
@@ -1043,19 +1538,20 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
   function layoutVertical({ recordUndo = true } = {}) {
     if (state.items.length === 0) return;
     if (recordUndo) pushUndo();
+    const gap = Math.max(0, state.gap || 0);
     const targetW = Math.max(64, Math.round(state.items[0].w));
-    let y = 0;
+    let y = gap;
     for (const it of state.items) {
       const a = assetPool.get(it.assetId);
       const aspect = a ? a.height / a.width : it.h / Math.max(1, it.w);
       it.rot = 0;
       it.w = targetW;
       it.h = Math.max(16, Math.round(targetW * aspect));
-      it.x = 0;
+      it.x = gap;
       it.y = y;
-      y += it.h;
+      y += it.h + gap;
     }
-    state.boardW = Math.max(64, targetW);
+    state.boardW = Math.max(64, targetW + gap * 2);
     state.boardH = Math.max(64, y);
     state.presetKey = '';
     syncAll();
@@ -1066,6 +1562,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     const n = state.items.length;
     if (n === 0) return;
     if (recordUndo) pushUndo();
+    const gap = Math.max(0, state.gap || 0);
     const cols = Math.ceil(Math.sqrt(n));
     const rows = Math.ceil(n / cols);
     const ref = state.items[0];
@@ -1087,14 +1584,153 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       it.rot = 0;
       it.w = w;
       it.h = h;
-      it.x = Math.round(c * cellW + (cellW - w) / 2);
-      it.y = Math.round(r * cellH + (cellH - h) / 2);
+      it.x = Math.round(gap + c * (cellW + gap) + (cellW - w) / 2);
+      it.y = Math.round(gap + r * (cellH + gap) + (cellH - h) / 2);
     }
-    state.boardW = Math.max(64, cols * cellW);
-    state.boardH = Math.max(64, rows * cellH);
+    state.boardW = Math.max(64, cols * cellW + (cols + 1) * gap);
+    state.boardH = Math.max(64, rows * cellH + (rows + 1) * gap);
     state.presetKey = '';
     syncAll();
     requestAnimationFrame(() => fitCanvas());
+  }
+
+  // 一键紧凑整理：按当前间距做 Apple Photos 风格等宽齐行紧凑排布
+  function compactArrangeFree() {
+    setAlignPopover(false);
+    const sel = selectedItems();
+    const useSubset = sel.length >= 2 && sel.length < state.items.length;
+    const list = useSubset ? sel : state.items;
+    if (list.length === 0) {
+      showToast('画布暂无图片可整理');
+      return;
+    }
+    pushUndo();
+    const gap = Math.max(0, state.gap || 0);
+    const n = list.length;
+    const cols = n <= 2 ? n : (n <= 4 ? 2 : Math.ceil(Math.sqrt(n)));
+    const rows = [];
+    for (let i = 0; i < n; i += cols) rows.push(list.slice(i, i + cols));
+
+    const aspectOf = (it) => {
+      const a = assetPool.get(it.assetId);
+      return a && a.height > 0 ? a.width / a.height : Math.max(0.2, it.w / Math.max(1, it.h));
+    };
+
+    const originX = useSubset ? Math.min(...list.map((it) => it.x)) : gap;
+    const originY = useSubset ? Math.min(...list.map((it) => it.y)) : gap;
+    const targetRowW = useSubset
+      ? Math.max(240, Math.max(...list.map((it) => it.x + it.w)) - originX)
+      : Math.max(360, state.boardW - gap * 2);
+
+    let curY = originY;
+    let prevRowH = Math.max(120, Math.round(targetRowW / Math.max(1, cols)));
+    let maxRight = originX;
+
+    for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+      const row = rows[rIdx];
+      const sumAr = row.reduce((acc, it) => acc + aspectOf(it), 0);
+      const usableW = Math.max(64, targetRowW - gap * (row.length - 1));
+      let rowH = usableW / Math.max(0.1, sumAr);
+      // 末行不满列时避免单张图被过度撑大
+      if (rIdx > 0 && row.length < cols) {
+        rowH = Math.min(rowH, prevRowH);
+      }
+      rowH = Math.max(48, Math.round(rowH));
+      prevRowH = rowH;
+      let curX = originX;
+      for (const it of row) {
+        const w = Math.max(24, Math.round(rowH * aspectOf(it)));
+        it.rot = 0;
+        it.x = curX;
+        it.y = curY;
+        it.w = w;
+        it.h = rowH;
+        curX += w + gap;
+      }
+      maxRight = Math.max(maxRight, curX - gap);
+      curY += rowH + gap;
+    }
+
+    if (!useSubset) {
+      state.boardW = Math.max(64, Math.round(maxRight + gap));
+      state.boardH = Math.max(64, Math.round(curY));
+      state.presetKey = '';
+      state.wholeSelected = false;
+    }
+    syncAll();
+    if (!useSubset) requestAnimationFrame(() => fitCanvas());
+    showToast('已完成一键紧凑整理', `间距 ${gap}px · ${list.length} 张图片`, { undoable: true });
+  }
+
+  function distributeSelected(axis) {
+    setAlignPopover(false);
+    const sel = selectedItems();
+    const list = sel.length >= 3 ? sel : (state.items.length >= 3 ? state.items : []);
+    if (list.length < 3) {
+      showToast('至少需要 3 张图片才能等距分布');
+      return;
+    }
+    pushUndo();
+    const entries = list.map((it) => {
+      const b = itemAABB(it);
+      return { it, b, cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2, bw: b.maxX - b.minX, bh: b.maxY - b.minY };
+    });
+    if (axis === 'h') {
+      entries.sort((a, b) => a.cx - b.cx);
+      const first = entries[0].b.minX;
+      const last = entries[entries.length - 1].b.maxX;
+      const totalW = entries.reduce((s, e) => s + e.bw, 0);
+      const space = (last - first - totalW) / (entries.length - 1);
+      let cur = first;
+      for (const e of entries) {
+        e.it.x = Math.round(e.it.x + (cur - e.b.minX));
+        cur += e.bw + space;
+      }
+    } else {
+      entries.sort((a, b) => a.cy - b.cy);
+      const first = entries[0].b.minY;
+      const last = entries[entries.length - 1].b.maxY;
+      const totalH = entries.reduce((s, e) => s + e.bh, 0);
+      const space = (last - first - totalH) / (entries.length - 1);
+      let cur = first;
+      for (const e of entries) {
+        e.it.y = Math.round(e.it.y + (cur - e.b.minY));
+        cur += e.bh + space;
+      }
+    }
+    syncAll();
+    showToast(axis === 'h' ? '已水平等距分布' : '已垂直等距分布', '', { undoable: true });
+  }
+
+  function matchSelectedSize(axis) {
+    setAlignPopover(false);
+    const sel = selectedItems();
+    const list = sel.length >= 2 ? sel : (state.items.length >= 2 ? state.items : []);
+    if (list.length < 2) {
+      showToast('至少需要 2 张图片才能统一尺寸');
+      return;
+    }
+    pushUndo();
+    const ref = list[0];
+    const targetW = Math.max(24, Math.round(ref.w));
+    const targetH = Math.max(24, Math.round(ref.h));
+    for (const it of list) {
+      const a = assetPool.get(it.assetId);
+      const ar = a && a.height > 0 ? a.width / a.height : it.w / Math.max(1, it.h);
+      const cx = it.x + it.w / 2;
+      const cy = it.y + it.h / 2;
+      if (axis === 'w') {
+        it.w = targetW;
+        it.h = Math.max(16, Math.round(targetW / ar));
+      } else {
+        it.h = targetH;
+        it.w = Math.max(16, Math.round(targetH * ar));
+      }
+      it.x = Math.round(cx - it.w / 2);
+      it.y = Math.round(cy - it.h / 2);
+    }
+    syncAll();
+    showToast(axis === 'w' ? `已统一宽度为 ${targetW}px` : `已统一高度为 ${targetH}px`, '', { undoable: true });
   }
 
   // 四方镜像无缝拼贴（非常适合木纹/包装底纹！）
@@ -1197,7 +1833,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
   }
 
   function alignSelected(mode) {
-    const list = selectedItems();
+    const sel = selectedItems();
+    const list = sel.length > 0 ? sel : (state.items.length > 0 ? state.items : []);
     if (list.length === 0) return;
     pushUndo();
     let minX = 0;
@@ -1257,10 +1894,13 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
 
   function flipSelected(axis) {
     if (state.mode === 'grid') {
+      if (state.wholeSelected) return;
       const c = activeCell();
       if (!c?.assetId) return;
       pushUndo();
-      c.flipH = !c.flipH;
+      if (axis === 'h') c.flipH = !c.flipH;
+      else c.flipV = !c.flipV;
+      c.rot = normalizeDeg(-(c.rot || 0));
       syncAll();
       return;
     }
@@ -1270,19 +1910,18 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     for (const it of list) {
       if (axis === 'h') it.flipH = !it.flipH;
       else it.flipV = !it.flipV;
+      it.rot = normalizeDeg(-(it.rot || 0));
     }
     syncAll();
   }
 
   function rotateSelectedBy(deltaDeg) {
     if (state.mode === 'grid') {
+      if (state.wholeSelected) return;
       const c = activeCell();
       if (!c?.assetId) return;
       pushUndo();
-      let r = ((c.rot || 0) + deltaDeg) % 360;
-      if (r > 180) r -= 360;
-      if (r < -180) r += 360;
-      c.rot = r;
+      c.rot = normalizeDeg((c.rot || 0) + deltaDeg);
       syncAll();
       return;
     }
@@ -1290,10 +1929,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     if (list.length === 0) return;
     pushUndo();
     for (const it of list) {
-      let r = (it.rot + deltaDeg) % 360;
-      if (r > 180) r -= 360;
-      if (r < -180) r += 360;
-      it.rot = Math.round(r);
+      it.rot = normalizeDeg((it.rot || 0) + deltaDeg);
     }
     syncAll();
   }
@@ -1502,7 +2138,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     const frag = document.createDocumentFragment();
     state.gridCells.forEach((c, idx) => {
       const cellEl = document.createElement('div');
-      const isAct = c.id === state.activeCellId;
+      const isAct = !state.wholeSelected && !state.cropRect && c.id === state.activeCellId;
       const isDrop = c.id === state.hoverDropCellId;
       const a = c.assetId ? assetPool.get(c.assetId) : null;
       cellEl.className = `col-grid-cell${isAct ? ' active' : ''}${isDrop ? ' drop-target' : ''}${a ? ' has-img' : ''}`;
@@ -1528,7 +2164,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         img.style.height = `${r.ih}px`;
         const tfs = [];
         if (c.rot) tfs.push(`rotate(${c.rot}deg)`);
-        if (c.flipH) tfs.push('scaleX(-1)');
+        if (c.flipH || c.flipV) tfs.push(`scale(${c.flipH ? -1 : 1}, ${c.flipV ? -1 : 1})`);
         if (tfs.length) img.style.transform = tfs.join(' ');
         cellEl.appendChild(img);
       } else {
@@ -1578,7 +2214,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
   function renderLayerList() {
     if (!el.layerList) return;
     const n = state.items.length;
-    if (el.layerCount) el.layerCount.textContent = `${n} 层`;
+    if (el.layerCount) el.layerCount.textContent = `${n} 项`;
     if (n === 0) {
       el.layerList.innerHTML = `<div class="col-layer-empty">暂无图片，拖入、粘贴或点下方素材放入</div>`;
       return;
@@ -1614,8 +2250,55 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     const bw = (1.6 * inv).toFixed(2);
     const hs = (9.5 * inv).toFixed(2);
     const hbw = (1.7 * inv).toFixed(2);
+    const stemH = (22 * inv).toFixed(2);
+    const rotSize = (11.5 * inv).toFixed(2);
+
+    // 交互式整体裁切框（网格与自由模式共用）
+    if (state.cropRect) {
+      const cr = state.cropRect;
+      const W = state.boardW;
+      const H = state.boardH;
+      const rx = Math.max(0, Math.min(W, cr.x));
+      const ry = Math.max(0, Math.min(H, cr.y));
+      const rw = Math.max(1, Math.min(W - rx, cr.w));
+      const rh = Math.max(1, Math.min(H - ry, cr.h));
+      const chs = (11 * inv).toFixed(2);
+      const cropHandles = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
+        .map((h) => `<div class="col-handle ${h}" data-crop="${h}" style="width:${chs}px;height:${chs}px;border-width:${hbw}px;border-radius:${(2.5 * inv).toFixed(2)}px"></div>`)
+        .join('');
+      const hasContent = hasExportableContent();
+      const placeBarInside = (H - (ry + rh)) < 56 * inv;
+      const barTransform = placeBarInside
+        ? `transform:translate(-50%, -${(10 * inv).toFixed(1)}px) scale(${inv.toFixed(3)});transform-origin:bottom center`
+        : `transform:translate(-50%, calc(100% + ${(10 * inv).toFixed(1)}px)) scale(${inv.toFixed(3)});transform-origin:top center`;
+      el.selectionLayer.innerHTML = `
+        <div class="col-crop-scrim" style="left:0;top:0;width:${W}px;height:${ry}px"></div>
+        <div class="col-crop-scrim" style="left:0;top:${ry + rh}px;width:${W}px;height:${Math.max(0, H - ry - rh)}px"></div>
+        <div class="col-crop-scrim" style="left:0;top:${ry}px;width:${rx}px;height:${rh}px"></div>
+        <div class="col-crop-scrim" style="left:${rx + rw}px;top:${ry}px;width:${Math.max(0, W - rx - rw)}px;height:${rh}px"></div>
+        <div class="col-crop-box" data-crop="move" style="left:${rx}px;top:${ry}px;width:${rw}px;height:${rh}px;border-width:${(2.2 * inv).toFixed(2)}px">
+          <div class="col-crop-grid"></div>
+          ${cropHandles}
+          <div class="col-crop-bar" style="${barTransform}">
+            <span class="col-crop-dim">${Math.round(rw)} × ${Math.round(rh)} px</span>
+            ${hasContent ? '<button class="col-crop-btn" data-crop-act="trim" type="button" title="自动裁去四周空白/透明区域">去留白</button>' : ''}
+            <button class="col-crop-btn primary" data-crop-act="apply" type="button">应用裁切</button>
+            <button class="col-crop-btn" data-crop-act="cancel" type="button">取消</button>
+          </div>
+        </div>
+      `;
+      return;
+    }
 
     if (state.mode === 'grid') {
+      if (state.wholeSelected) {
+        el.selectionLayer.innerHTML = `
+          <div class="col-whole-box" style="border-width:${(2.6 * inv).toFixed(2)}px">
+            <div class="col-whole-pill" style="transform:translate(-50%, ${(10 * inv).toFixed(1)}px) scale(${inv.toFixed(3)});transform-origin:top center">已选整体画布 · 左侧可旋转 / 镜像 / 裁切</div>
+          </div>
+        `;
+        return;
+      }
       const ac = activeCell();
       const a = ac?.assetId ? assetPool.get(ac.assetId) : null;
       if (!ac || !a || !ac.freeZoom) {
@@ -1628,10 +2311,14 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         .join('');
       const px = Math.round((ac.scaleX ?? ac.scale ?? 1) * 100);
       const py = Math.round((ac.scaleY ?? ac.scale ?? 1) * 100);
-      const tag = px === py ? `自由拉伸 ${px}%` : `自由拉伸 ${px}% × ${py}%`;
+      const rot = Math.round((ac.rot || 0) * 10) / 10;
+      const scaleTag = px === py ? `自由缩放 ${px}%` : `自由缩放 ${px}% × ${py}%`;
+      const tag = Math.abs(rot) > 0.05 ? `${scaleTag} · ${rot}°` : scaleTag;
       el.selectionLayer.innerHTML = `
         <div class="col-sel-box" style="left:${r.cx + r.ix}px;top:${r.cy + r.iy}px;width:${r.iw}px;height:${r.ih}px;transform:rotate(${ac.rot || 0}deg);border-width:${bw}px;border-style:dashed">
           ${handles}
+          <div class="col-rot-stem" style="width:${(1.5 * inv).toFixed(2)}px;height:${stemH}px"></div>
+          <div class="col-rot-handle" data-ghandle="rot" title="拖动随意旋转（按住 Shift 15° 吸附）" style="top:-${stemH}px;width:${rotSize}px;height:${rotSize}px;border-width:${hbw}px"></div>
           <div class="col-size-pill" style="transform:translate(-50%, calc(100% + ${(7 * inv).toFixed(1)}px)) scale(${inv.toFixed(3)});transform-origin:top center">${tag}</div>
         </div>
       `;
@@ -1639,14 +2326,15 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     }
 
     const sel = selectedItems();
+    const wholeFrame = state.wholeSelected
+      ? `<div class="col-whole-box" style="border-width:${(2.4 * inv).toFixed(2)}px"></div>`
+      : '';
     if (sel.length === 0) {
-      el.selectionLayer.innerHTML = '';
+      el.selectionLayer.innerHTML = wholeFrame;
       return;
     }
-    const stemH = (22 * inv).toFixed(2);
-    const rotSize = (11.5 * inv).toFixed(2);
 
-    if (sel.length === 1) {
+    if (sel.length === 1 && !state.wholeSelected) {
       const it = sel[0];
       const handles = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
         .map((h) => `<div class="col-handle ${h}" data-handle="${h}" style="width:${hs}px;height:${hs}px;border-width:${hbw}px;border-radius:${(2 * inv).toFixed(2)}px"></div>`)
@@ -1661,7 +2349,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         </div>
       `;
     } else {
-      el.selectionLayer.innerHTML = sel
+      el.selectionLayer.innerHTML = wholeFrame + sel
         .map((it) => `<div class="col-sel-box multi" style="left:${it.x}px;top:${it.y}px;width:${it.w}px;height:${it.h}px;transform:rotate(${it.rot}deg);border-width:${bw}px"></div>`)
         .join('');
     }
@@ -1737,6 +2425,10 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     }
     if (state.bg.startsWith('#')) el.inpBgColor.value = state.bg;
 
+    if (el.inpGap) {
+      el.inpGap.value = String(state.gap);
+      if (el.valGap) el.valGap.textContent = `${state.gap}px`;
+    }
     el.inpRadius.value = String(state.radius);
     el.valRadius.textContent = `${state.radius}%`;
     setToggle(el.togShadow, state.shadow);
@@ -1746,22 +2438,38 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     if (state.mode === 'grid') {
       const total = state.gridCells.length;
       const filled = state.gridCells.filter((c) => Boolean(c.assetId)).length;
-      const ac = activeCell();
-      const acIdx = ac ? state.gridCells.indexOf(ac) + 1 : 1;
+      const isCropping = Boolean(state.cropRect);
+      const isWhole = state.wholeSelected || isCropping;
+      const ac = isWhole ? null : activeCell();
+      const acIdx = ac ? state.gridCells.indexOf(ac) + 1 : 0;
       if (el.gridCountMeta) el.gridCountMeta.textContent = `${total} 格`;
       el.gridLR?.classList.toggle('on', state.tplId === '2-lr');
       el.gridTB?.classList.toggle('on', state.tplId === '2-tb');
+      if (el.gridSplitLR) el.gridSplitLR.disabled = isWhole;
+      if (el.gridSplitTB) el.gridSplitTB.disabled = isWhole;
       if (el.cellLabel) {
-        const nm = ac?.assetId ? ac.name.slice(0, 14) : '空';
-        el.cellLabel.textContent = `第 ${acIdx} 格 · ${nm}`;
+        if (isCropping) {
+          el.cellLabel.textContent = '裁切整体画布 · 回车应用';
+        } else if (isWhole) {
+          el.cellLabel.textContent = '已选整体画布 · 点单格编辑';
+        } else {
+          const nm = ac?.assetId ? ac.name.slice(0, 14) : '空';
+          el.cellLabel.textContent = `第 ${acIdx} 格 · ${nm}`;
+        }
       }
-      el.gridRemoveCell?.classList.toggle('hidden', total <= 1);
-      el.cellFreeZoom?.classList.toggle('on', Boolean(ac?.freeZoom));
+      el.gridRemoveCell?.classList.toggle('hidden', isWhole || total <= 1);
+      if (el.cellFreeZoom) {
+        el.cellFreeZoom.disabled = isWhole;
+        el.cellFreeZoom.classList.toggle('on', Boolean(ac?.freeZoom));
+      }
       if (el.cellClear) el.cellClear.disabled = !ac?.assetId;
       if (el.cellRotL90) el.cellRotL90.disabled = !ac?.assetId;
       if (el.cellRotR90) el.cellRotR90.disabled = !ac?.assetId;
+      if (el.cellFlipH) el.cellFlipH.disabled = !ac?.assetId;
+      if (el.cellFlipV) el.cellFlipV.disabled = !ac?.assetId;
       if (el.cellFitGrp) {
         for (const b of el.cellFitGrp.querySelectorAll('[data-gfit]')) {
+          b.disabled = isWhole;
           b.classList.toggle('on', Boolean(ac && !ac.freeZoom && b.dataset.gfit === ac.fit));
         }
       }
@@ -1775,9 +2483,13 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       }
       renderTemplateGrid();
       el.metaDim.textContent = `${Math.round(state.boardW)} × ${Math.round(state.boardH)} px`;
-      el.metaCount.textContent = `${filled} / ${total} 格`;
+      el.metaCount.textContent = isCropping ? `裁切中 · ${filled}/${total} 格` : (isWhole ? `整体 · ${filled}/${total} 格` : `${filled} / ${total} 格`);
       el.statusInfo.textContent = `${Math.round(state.boardW)} × ${Math.round(state.boardH)} px · ${wMm} × ${hMm} mm`;
-      el.statusHint.textContent = formatPlatformText(`网格拼图 · 第 ${acIdx}/${total} 格（已放 ${filled} 张）· 拖入目标格或 ⌘V 粘贴`);
+      el.statusHint.textContent = state.cropRect
+        ? `裁切模式 · 拖动边框调整范围 · 回车应用 / Esc 取消`
+        : isWhole
+          ? `网格拼图 · 已选整体画布（左侧工具栏旋转 / 镜像 / 裁切）· 单击任意格子编辑单格`
+          : formatPlatformText(`网格拼图 · 第 ${acIdx}/${total} 格（已放 ${filled} 张）· 点画布外选整体或 ⌘V 粘贴`);
     } else {
       // 自由拼图：图层前后列表 + 选中项属性
       renderLayerList();
@@ -1811,10 +2523,13 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       el.metaDim.textContent = `${Math.round(state.boardW)} × ${Math.round(state.boardH)} px`;
       el.metaCount.textContent = `${state.items.length} 图层`;
       el.statusInfo.textContent = `${Math.round(state.boardW)} × ${Math.round(state.boardH)} px · ${wMm} × ${hMm} mm`;
-      el.statusHint.textContent =
-        sel.length > 0
-          ? `自由拼图 · 已选 ${sel.length} / ${state.items.length} 个图层 · 方向键可微调位置`
-          : `自由拼图 · ${state.items.length} 个图层 · 拖入图片或点下方素材开始拼图`;
+      el.statusHint.textContent = state.cropRect
+        ? `裁切模式 · 拖动边框调整范围 · 回车应用 / Esc 取消`
+        : state.wholeSelected
+          ? `自由拼图 · 已选整体画布（${state.items.length} 图层）· 左侧工具栏可旋转 / 镜像 / 裁切`
+          : sel.length > 0
+            ? `自由拼图 · 已选 ${sel.length} / ${state.items.length} 个图层 · 方向键可微调位置 · 点画布外全选`
+            : `自由拼图 · ${state.items.length} 个图层 · 拖入图片或点下方素材开始拼图`;
     }
 
     // 导出面板
@@ -1861,18 +2576,46 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
   function updateActionButtons() {
     const hasItems = hasExportableContent();
     const isGrid = state.mode === 'grid';
-    const ac = isGrid ? activeCell() : null;
+    const isWholeAction = isGrid || state.wholeSelected || state.selectedIds.size === 0;
+    const ac = isGrid && !state.wholeSelected ? activeCell() : null;
     const hasSel = isGrid ? Boolean(ac?.assetId) : state.selectedIds.size > 0;
+    const canTransform = isWholeAction ? true : hasSel;
     el.btnSendTrace.disabled = !hasItems;
-    el.btnSendTraceTab.disabled = !hasItems;
+    if (el.btnSendTraceTab) el.btnSendTraceTab.disabled = !hasItems;
     el.btnExportTop.disabled = !hasItems;
     if (el.btnExportBottom) el.btnExportBottom.disabled = !hasItems;
     if (el.btnCopyImg) el.btnCopyImg.disabled = !hasItems;
     el.toolDup.disabled = isGrid || !hasSel;
-    el.toolFlipH.disabled = !hasSel;
-    el.toolRotate.disabled = !hasSel;
-    el.toolDelete.disabled = isGrid ? (!hasSel && state.gridCells.length <= 1) : !hasSel;
-    el.toolDelete.title = isGrid ? (hasSel ? '清空当前格图片 (Delete)' : '删除当前空格 (Delete)') : '删除选中图片 (Delete)';
+    if (el.toolRotL) {
+      el.toolRotL.disabled = !canTransform;
+      el.toolRotL.title = isWholeAction ? '整张画布逆时针旋转 90°' : '逆时针旋转所选图层 90°';
+    }
+    el.toolRotate.disabled = !canTransform;
+    el.toolRotate.title = isWholeAction ? '整张画布顺时针旋转 90°' : '顺时针旋转所选图层 90° (⇧R)';
+    el.toolFlipH.disabled = !canTransform;
+    el.toolFlipH.title = isWholeAction ? '整张画布水平镜像' : '水平镜像翻转所选图层 (H)';
+    if (el.toolFlipV) {
+      el.toolFlipV.disabled = !canTransform;
+      el.toolFlipV.title = isWholeAction ? '整张画布垂直镜像' : '垂直镜像翻转所选图层';
+    }
+    const isCropping = Boolean(state.cropRect);
+    el.stage?.classList.toggle('is-cropping', isCropping);
+    el.viewport?.classList.toggle('is-cropping', isCropping);
+    for (const b of document.querySelectorAll('[data-col-tool]')) {
+      const t = b.dataset.colTool;
+      b.classList.remove('active-green', 'home-rest');
+      if (!isCropping && t === state.tool) b.classList.add('active-green');
+      else if (t === 'pan') b.classList.add('home-rest');
+    }
+    if (el.toolCrop) {
+      el.toolCrop.disabled = false;
+      el.toolCrop.classList.toggle('active-green', isCropping);
+      el.toolCrop.title = isCropping ? '退出裁切模式 (Esc)' : '裁切整张画布 (C)';
+    }
+    el.toolDelete.disabled = isGrid ? (state.wholeSelected || (!hasSel && state.gridCells.length <= 1)) : !hasSel;
+    el.toolDelete.title = isGrid
+      ? (state.wholeSelected ? '请先单击单个格子再清空或删除' : (hasSel ? '清空当前格图片 (Delete)' : '删除当前空格 (Delete)'))
+      : '删除选中图片 (Delete)';
     el.toolUndo.disabled = state.undoStack.length === 0;
     el.toolRedo.disabled = state.redoStack.length === 0;
   }
@@ -1898,7 +2641,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     el.statusZoom.textContent = `${pct}%`;
     const r = zoomToSlider(state.zoom) * 100;
     el.zoomFill.style.width = `${r.toFixed(1)}%`;
-    el.zoomThumb.style.left = `calc(${r.toFixed(1)}% - 3px)`;
+    el.zoomThumb.style.left = `calc(${r.toFixed(1)}% - 6px)`;
+    window.__lgSyncVernier?.('colZoomVernier', r / 100);
     renderSelectionOverlay();
     syncBoardEmptyScale();
     syncGridChromeScale();
@@ -1907,13 +2651,14 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
   function fitCanvas() {
     const rect = el.viewport.getBoundingClientRect();
     if (rect.width < 40 || rect.height < 40) return;
-    const padX = 68;
+    const padLeft = 82;
+    const padRight = 40;
     const padTop = 64;
     const padBot = 54;
-    const aw = Math.max(100, rect.width - padX * 2);
+    const aw = Math.max(100, rect.width - padLeft - padRight);
     const ah = Math.max(100, rect.height - padTop - padBot);
     state.zoom = Math.max(MIN_ZOOM, Math.min(2, Math.min(aw / state.boardW, ah / state.boardH)));
-    state.panX = (rect.width - state.boardW * state.zoom) / 2;
+    state.panX = padLeft + (aw - state.boardW * state.zoom) / 2;
     state.panY = padTop + (ah - state.boardH * state.zoom) / 2;
     state.hasFitted = true;
     applyTransform();
@@ -2006,7 +2751,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         ctx.clip();
         ctx.translate(r.cx + r.ix + r.iw / 2, r.cy + r.iy + r.ih / 2);
         if (c.rot) ctx.rotate((c.rot * Math.PI) / 180);
-        if (c.flipH) ctx.scale(-1, 1);
+        if (c.flipH || c.flipV) ctx.scale(c.flipH ? -1 : 1, c.flipV ? -1 : 1);
         ctx.drawImage(a.imgEl, -r.iw / 2, -r.ih / 2, r.iw, r.ih);
         ctx.restore();
       }
@@ -2087,7 +2832,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         const midY = formatNum(r.cy + r.iy + r.ih / 2, 2);
         const tf = [`translate(${midX} ${midY})`];
         if (c.rot) tf.push(`rotate(${formatNum(c.rot, 2)})`);
-        if (c.flipH) tf.push('scale(-1 1)');
+        if (c.flipH || c.flipV) tf.push(`scale(${c.flipH ? -1 : 1} ${c.flipV ? -1 : 1})`);
         const x0 = formatNum(-r.iw / 2, 2);
         const y0 = formatNum(-r.ih / 2, 2);
         const iw = formatNum(r.iw, 2);
@@ -2291,7 +3036,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         pushUndo();
         for (const c of state.gridCells) {
           c.assetId = null; c.name = ''; c.isVector = false;
-          c.scale = 1; c.scaleX = 1; c.scaleY = 1; c.panX = 0; c.panY = 0; c.freeZoom = false; c.flipH = false; c.rot = 0;
+          c.scale = 1; c.scaleX = 1; c.scaleY = 1; c.panX = 0; c.panY = 0; c.freeZoom = false; c.flipH = false; c.flipV = false; c.rot = 0;
         }
         syncAll();
         showToast('已清空所有网格图片', '', { undoable: true });
@@ -2312,15 +3057,18 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     // 网格拼图快捷操作与模板
     el.btnAddRight?.addEventListener('click', () => addEdgeCell('right'));
     el.btnAddBottom?.addEventListener('click', () => addEdgeCell('bottom'));
-    el.gridLR?.addEventListener('click', () => applyGridTemplate('2-lr', BASIC_TWO_TEMPLATES.lr.rects));
-    el.gridTB?.addEventListener('click', () => applyGridTemplate('2-tb', BASIC_TWO_TEMPLATES.tb.rects));
-    el.gridSplitLR?.addEventListener('click', () => splitActiveCell('h'));
-    el.gridSplitTB?.addEventListener('click', () => splitActiveCell('v'));
-    el.gridRemoveCell?.addEventListener('click', removeActiveCell);
-    el.cellClear?.addEventListener('click', clearActiveCell);
+    el.gridLR?.addEventListener('click', () => { state.wholeSelected = false; state.cropRect = null; applyGridTemplate('2-lr', BASIC_TWO_TEMPLATES.lr.rects); });
+    el.gridTB?.addEventListener('click', () => { state.wholeSelected = false; state.cropRect = null; applyGridTemplate('2-tb', BASIC_TWO_TEMPLATES.tb.rects); });
+    el.gridSplitLR?.addEventListener('click', () => { if (!state.wholeSelected) { state.cropRect = null; splitActiveCell('h'); } });
+    el.gridSplitTB?.addEventListener('click', () => { if (!state.wholeSelected) { state.cropRect = null; splitActiveCell('v'); } });
+    el.gridRemoveCell?.addEventListener('click', () => { if (!state.wholeSelected) removeActiveCell(); });
+    el.cellClear?.addEventListener('click', () => { if (!state.wholeSelected) clearActiveCell(); });
     el.cellRotL90?.addEventListener('click', () => rotateSelectedBy(-90));
     el.cellRotR90?.addEventListener('click', () => rotateSelectedBy(90));
+    el.cellFlipH?.addEventListener('click', () => flipSelected('h'));
+    el.cellFlipV?.addEventListener('click', () => flipSelected('v'));
     el.cellFreeZoom?.addEventListener('click', () => {
+      if (state.wholeSelected) return;
       const c = activeCell();
       if (!c) return;
       if (!c.assetId) {
@@ -2332,9 +3080,10 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       if (!c.freeZoom) { c.scale = 1; c.scaleX = 1; c.scaleY = 1; c.panX = 0; c.panY = 0; }
       renderBoard();
       syncInspector();
-      if (c.freeZoom) showToast('已开启自由缩放', '拖动 8 向手柄可自由拉伸宽高，按 Shift 等比');
+      if (c.freeZoom) showToast('已开启自由缩放', '拖动 8 向手柄自由拉伸缩放（按 Shift 等比），拖动顶部圆点任意旋转');
     });
     el.cellFitGrp?.addEventListener('click', (e) => {
+      if (state.wholeSelected) return;
       const b = e.target.closest('[data-gfit]');
       const c = activeCell();
       if (!b || !c) return;
@@ -2382,6 +3131,8 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       const list = GRID_TEMPLATES[state.tplCount] || [];
       const tpl = list.find((t) => t.id === b.dataset.tplId);
       if (tpl) {
+        state.wholeSelected = false;
+        state.cropRect = null;
         applyGridTemplate(tpl.id, tpl.rects);
         showToast(`已套用模板：${tpl.name}`, '已保留原有图片');
       }
@@ -2402,6 +3153,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       const row = e.target.closest('[data-layer-id]');
       if (!row) return;
       const id = Number(row.dataset.layerId);
+      state.wholeSelected = false;
       if (e.shiftKey) {
         if (state.selectedIds.has(id)) state.selectedIds.delete(id);
         else state.selectedIds.add(id);
@@ -2596,51 +3348,78 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       }
     });
 
-    // 顶部快捷排版 & 对齐
+    // 自动排布 & 一键对齐
     el.actRow.addEventListener('click', () => layoutHorizontal());
     el.actCol.addEventListener('click', () => layoutVertical());
     el.actGrid.addEventListener('click', () => layoutGrid());
     el.actMirror2x2.addEventListener('click', () => layoutMirror2x2());
     el.actFitBoard.addEventListener('click', () => fitBoardToContent());
+    el.actCompact?.addEventListener('click', compactArrangeFree);
     el.alignGroup.addEventListener('click', (e) => {
       const b = e.target.closest('[data-align]');
-      if (b) alignSelected(b.dataset.align);
+      if (b) {
+        alignSelected(b.dataset.align);
+        setAlignPopover(false);
+      }
+    });
+    el.toolAlign?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setAlignPopover(!state.alignPopOpen);
+    });
+    el.alignGridAll?.addEventListener('click', () => alignGridCells('all'));
+    el.alignGridCols?.addEventListener('click', () => alignGridCells('cols'));
+    el.alignGridRows?.addEventListener('click', () => alignGridCells('rows'));
+    el.alignGridCenter?.addEventListener('click', () => alignGridCells('center'));
+    el.alignGridTrim?.addEventListener('click', () => alignGridCells('trim'));
+    el.alignGridContain?.addEventListener('click', () => alignGridCells('contain'));
+    el.alignGridFill?.addEventListener('click', () => alignGridCells('stretch'));
+    el.alignCompactBtn?.addEventListener('click', compactArrangeFree);
+    el.distH?.addEventListener('click', () => distributeSelected('h'));
+    el.distV?.addEventListener('click', () => distributeSelected('v'));
+    el.sameW?.addEventListener('click', () => matchSelectedSize('w'));
+    el.sameH?.addEventListener('click', () => matchSelectedSize('h'));
+    document.addEventListener('pointerdown', (e) => {
+      if (state.alignPopOpen && !(e.target instanceof Element && e.target.closest('.dock-pop-wrap'))) {
+        setAlignPopover(false);
+      }
     });
     el.btnSnap.addEventListener('click', () => {
       state.snap = !state.snap;
       el.btnSnap.classList.toggle('pressed', state.snap);
     });
 
-    // 左侧工具箱
+    // 左侧工具箱（网格模式及“已选整体”时一律作用于整张画布；右侧检查器作用于当前格子/图层）
     for (const b of document.querySelectorAll('[data-col-tool]')) {
       b.addEventListener('click', () => setTool(b.dataset.colTool));
     }
+    const useWholeToolbarAction = () => state.mode === 'grid' || state.wholeSelected || state.selectedIds.size === 0;
     el.toolDup.addEventListener('click', duplicateSelected);
-    el.toolFlipH.addEventListener('click', () => flipSelected('h'));
-    el.toolRotate.addEventListener('click', rotateSelected90);
+    el.toolRotL?.addEventListener('click', () => (useWholeToolbarAction() ? rotateWholeCanvas(-90) : rotateSelectedBy(-90)));
+    el.toolRotate.addEventListener('click', () => (useWholeToolbarAction() ? rotateWholeCanvas(90) : rotateSelected90()));
+    el.toolFlipH.addEventListener('click', () => (useWholeToolbarAction() ? flipWholeCanvas('h') : flipSelected('h')));
+    el.toolFlipV?.addEventListener('click', () => (useWholeToolbarAction() ? flipWholeCanvas('v') : flipSelected('v')));
+    el.toolCrop?.addEventListener('click', enterCropMode);
     el.toolUndo.addEventListener('click', undo);
     el.toolRedo.addEventListener('click', redo);
     el.toolDelete.addEventListener('click', () => {
-      if (state.mode === 'grid') deleteOrClearActiveCell();
-      else deleteSelected();
+      if (state.mode === 'grid') {
+        if (!state.wholeSelected) deleteOrClearActiveCell();
+      } else {
+        deleteSelected();
+      }
     });
 
-    // 缩放触控条
-    const zoomFromEvent = (e) => {
-      const r = el.zoomTrack.getBoundingClientRect();
-      const vp = el.viewport.getBoundingClientRect();
-      zoomAt(sliderToZoom((e.clientX - r.left) / r.width), vp.left + vp.width / 2, vp.top + vp.height / 2);
-    };
-    el.zoomTouchbar.addEventListener('pointerdown', (e) => {
-      el.zoomTouchbar.setPointerCapture(e.pointerId);
-      zoomFromEvent(e);
-      const onMove = (ev) => zoomFromEvent(ev);
-      const onUp = () => {
-        el.zoomTouchbar.removeEventListener('pointermove', onMove);
-        el.zoomTouchbar.removeEventListener('pointerup', onUp);
-      };
-      el.zoomTouchbar.addEventListener('pointermove', onMove);
-      el.zoomTouchbar.addEventListener('pointerup', onUp);
+    // 右上角磁力游标精密刻度尺缩放（定稿 Vernier 物理惯性阻尼）
+    attachVernierZoom({
+      id: 'colZoomVernier',
+      container: el.zoomTouchbar,
+      canvas: $('colZoomVernier'),
+      getRatio: () => zoomToSlider(state.zoom),
+      onChangeRatio: (ratio) => {
+        const vp = el.viewport.getBoundingClientRect();
+        zoomAt(sliderToZoom(ratio), vp.left + vp.width / 2, vp.top + vp.height / 2);
+      },
+      onReset: () => fitCanvas(),
     });
     el.btnZoomFit.addEventListener('click', fitCanvas);
 
@@ -2649,9 +3428,10 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     let wheelUndoCellId = null;
     el.viewport.addEventListener('wheel', (e) => {
       e.preventDefault();
-      if (state.mode === 'grid' && !e.ctrlKey && !e.metaKey) {
+      if (state.mode === 'grid' && !state.cropRect && !e.ctrlKey && !e.metaKey) {
         const hit = hitTestGridCell(e.clientX, e.clientY);
         if (hit && hit.assetId) {
+          state.wholeSelected = false;
           if (wheelUndoCellId !== hit.id) {
             pushUndo();
             wheelUndoCellId = hit.id;
@@ -2692,15 +3472,22 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       }
     }, { passive: false });
 
-    // 双击空格子打开选图；双击有图格子复位取景
+    // 双击裁切框直接应用；双击空格子打开选图；双击有图格子复位取景
     el.viewport.addEventListener('dblclick', (e) => {
+      if (state.cropRect) {
+        if (e.target instanceof Element && e.target.closest('.col-crop-box') && !e.target.closest('.col-crop-bar')) {
+          applyCrop();
+        }
+        return;
+      }
       if (state.mode !== 'grid') return;
-      if (e.target instanceof Element && e.target.closest('.col-cell-del')) return;
+      if (e.target instanceof Element && e.target.closest('.col-cell-del, [data-ghandle]')) return;
       const cellEl = e.target instanceof Element ? e.target.closest('.col-grid-cell') : null;
       const c = cellEl
         ? state.gridCells.find((x) => x.id === Number(cellEl.dataset.cellId))
         : hitTestGridCell(e.clientX, e.clientY);
       if (!c) return;
+      state.wholeSelected = false;
       state.activeCellId = c.id;
       for (const node of el.gridLayer.querySelectorAll('.col-grid-cell')) {
         node.classList.toggle('active', Number(node.dataset.cellId) === c.id);
@@ -2712,27 +3499,77 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         return;
       }
       pushUndo();
+      if (c.freeZoom && Math.abs(Math.round(c.rot || 0)) % 90 !== 0) c.rot = 0;
       c.scale = 1; c.scaleX = 1; c.scaleY = 1; c.panX = 0; c.panY = 0; c.freeZoom = false;
       syncAll();
       showToast('已复位格内取景');
     });
 
-    // 网格模式下鼠标悬停边框显示调整光标；悬停画布外空白背景显示抓手提示可直接拖动平移
+    // 网格模式下悬停边框显示箭头调节光标；按住 Shift/Ctrl 时强制使用箭头/缩放箭头光标（绝不出现手掌）
     let draggingSeam = false;
-    el.viewport.addEventListener('pointermove', (e) => {
-      if (state.mode !== 'grid' || draggingSeam || state.spaceDown || state.tool === 'pan') return;
-      if (e.target.closest('.col-edge-add, .art-meta-bar, .key-hud, .col-cell-del, [data-ghandle]')) {
-        el.viewport.style.cursor = '';
+    const lastPointer = { x: 0, y: 0, inside: false };
+    const updateGridHoverCursor = (clientX, clientY, singleMod, targetEl = null) => {
+      if (state.mode !== 'grid' || draggingSeam || state.cropRect || state.spaceDown || state.tool === 'pan') {
+        if (!draggingSeam) {
+          el.viewport.classList.remove('single-cell-mod', 'seam-hover');
+        }
+        return;
+      }
+      el.viewport.classList.toggle('single-cell-mod', singleMod);
+      const hitTarget = targetEl instanceof Element ? targetEl : document.elementFromPoint(clientX, clientY);
+      if (hitTarget && hitTarget.closest('.col-edge-add, .art-meta-bar, .key-hud, .col-cell-del, [data-ghandle]')) {
+        el.viewport.classList.remove('seam-hover');
+        el.viewport.style.cursor = singleMod ? 'default' : '';
         renderSeamGuide(null);
         return;
       }
-      const seam = hitTestGridSeam(e.clientX, e.clientY, { singleOnly: e.shiftKey });
-      const overCell = Boolean(e.target.closest('.col-grid-cell'));
-      el.viewport.style.cursor = seam ? seam.cursor : (overCell ? '' : 'grab');
+      const seam = hitTestGridSeam(clientX, clientY, { singleOnly: singleMod });
+      el.viewport.classList.toggle('seam-hover', Boolean(seam));
+      if (seam) {
+        el.viewport.style.cursor = seam.cursor;
+      } else {
+        el.viewport.style.cursor = singleMod ? 'default' : '';
+      }
       renderSeamGuide(seam);
+    };
+    el.viewport.addEventListener('pointermove', (e) => {
+      lastPointer.x = e.clientX;
+      lastPointer.y = e.clientY;
+      lastPointer.inside = true;
+      updateGridHoverCursor(e.clientX, e.clientY, isSingleCellMod(e), e.target);
     });
     el.viewport.addEventListener('pointerleave', () => {
+      lastPointer.inside = false;
       if (state.mode === 'grid' && !draggingSeam) {
+        el.viewport.classList.remove('single-cell-mod', 'seam-hover');
+        el.viewport.style.cursor = '';
+        renderSeamGuide(null);
+      }
+    });
+    // macOS 下按住 Ctrl 拖边独立调单格时阻止弹出系统右键菜单
+    el.viewport.addEventListener('contextmenu', (e) => {
+      if (state.mode === 'grid' && e.ctrlKey) e.preventDefault();
+    });
+    const syncSingleModFromKey = (e) => {
+      if (!state.active || state.mode !== 'grid' || draggingSeam || state.cropRect) return;
+      if (e.key !== 'Shift' && e.key !== 'Control') return;
+      const singleMod = isSingleCellMod(e);
+      if (lastPointer.inside) {
+        updateGridHoverCursor(lastPointer.x, lastPointer.y, singleMod);
+      } else {
+        el.viewport.classList.toggle('single-cell-mod', singleMod);
+        if (!singleMod) {
+          el.viewport.classList.remove('seam-hover');
+          el.viewport.style.cursor = '';
+          renderSeamGuide(null);
+        }
+      }
+    };
+    window.addEventListener('keydown', syncSingleModFromKey);
+    window.addEventListener('keyup', syncSingleModFromKey);
+    window.addEventListener('blur', () => {
+      if (!draggingSeam) {
+        el.viewport.classList.remove('single-cell-mod', 'seam-hover');
         el.viewport.style.cursor = '';
         renderSeamGuide(null);
       }
@@ -2764,6 +3601,61 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
 
       if (e.button !== 0) return;
 
+      // 1A. 交互式整体裁切模式
+      if (state.cropRect) {
+        const actBtn = e.target.closest('[data-crop-act]');
+        if (actBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          const act = actBtn.dataset.cropAct;
+          if (act === 'apply') applyCrop();
+          else if (act === 'cancel') cancelCrop();
+          else if (act === 'trim') {
+            const bounds = computeContentCropBounds();
+            if (!bounds) {
+              showToast('当前画布暂无可自动裁切的图片内容');
+            } else {
+              state.cropRect = bounds;
+              renderSelectionOverlay();
+            }
+          }
+          return;
+        }
+        const cropEl = e.target.closest('[data-crop]');
+        if (!cropEl) return;
+        e.preventDefault();
+        const mode = cropEl.dataset.crop;
+        const orig = { ...state.cropRect };
+        const sx = e.clientX, sy = e.clientY;
+        const W = state.boardW, H = state.boardH;
+        const MIN_CROP = 32;
+        const onMove = (ev) => {
+          const dx = (ev.clientX - sx) / state.zoom;
+          const dy = (ev.clientY - sy) / state.zoom;
+          if (mode === 'move') {
+            state.cropRect.x = Math.max(0, Math.min(W - orig.w, orig.x + dx));
+            state.cropRect.y = Math.max(0, Math.min(H - orig.h, orig.y + dy));
+          } else {
+            let x0 = orig.x, y0 = orig.y, x1 = orig.x + orig.w, y1 = orig.y + orig.h;
+            if (mode.includes('w')) x0 = Math.max(0, Math.min(x1 - MIN_CROP, orig.x + dx));
+            if (mode.includes('e')) x1 = Math.min(W, Math.max(x0 + MIN_CROP, orig.x + orig.w + dx));
+            if (mode.includes('n')) y0 = Math.max(0, Math.min(y1 - MIN_CROP, orig.y + dy));
+            if (mode.includes('s')) y1 = Math.min(H, Math.max(y0 + MIN_CROP, orig.y + orig.h + dy));
+            state.cropRect = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+          }
+          renderSelectionOverlay();
+        };
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onUp);
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+        return;
+      }
+
       // 1B. 网格拼图：单格右上角删除 × / 自由拉伸手柄 / 拖动边框调整格子大小 / 拖动取景 / Alt+拖换格
       if (state.mode === 'grid') {
         const delBtn = e.target.closest('[data-del-cell]');
@@ -2774,20 +3666,60 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
           return;
         }
 
-        // 1B-i. 自由缩放 8 向独立拉伸手柄
+        // 1B-i. 自由缩放 8 向拉伸缩放与顶部圆点随意旋转
         const ghEl = e.target.closest('[data-ghandle]');
-        if (ghEl) {
+        if (ghEl && !state.wholeSelected) {
           const ac = activeCell();
           const a = ac?.assetId ? assetPool.get(ac.assetId) : null;
           if (!ac || !a) return;
           e.preventDefault();
           pushUndo();
           const hType = ghEl.dataset.ghandle;
-          const sx = e.clientX, sy = e.clientY;
           const r0 = computeCellImageRect(ac, a, state.boardW, state.boardH);
+
+          if (hType === 'rot') {
+            const vpRect = el.viewport.getBoundingClientRect();
+            const cxScreen = vpRect.left + state.panX + (r0.cx + r0.ix + r0.iw / 2) * state.zoom;
+            const cyScreen = vpRect.top + state.panY + (r0.cy + r0.iy + r0.ih / 2) * state.zoom;
+            const origIw = r0.iw;
+            const origIh = r0.ih;
+            document.body.style.cursor = 'grabbing';
+            const onMove = (ev) => {
+              let deg = (Math.atan2(ev.clientY - cyScreen, ev.clientX - cxScreen) * 180) / Math.PI + 90;
+              if (deg > 180) deg -= 360;
+              if (deg <= -180) deg += 360;
+              if (ev.shiftKey) deg = Math.round(deg / 15) * 15;
+              else if (Math.abs(deg) < 2.5) deg = 0;
+              else if (Math.abs(Math.abs(deg) - 90) < 2.5) deg = deg > 0 ? 90 : -90;
+              else if (Math.abs(Math.abs(deg) - 180) < 2.5) deg = 180;
+              ac.rot = normalizeDeg(deg);
+              // 经过 ±90° 时按当前视觉尺寸反算缩放，防止 computeCellBaseSize 宽高互换造成尺寸跳变
+              const baseNow = computeCellBaseSize(ac, a, state.boardW, state.boardH);
+              ac.scaleX = Math.max(0.05, Math.min(12, origIw / Math.max(1, baseNow.baseW)));
+              ac.scaleY = Math.max(0.05, Math.min(12, origIh / Math.max(1, baseNow.baseH)));
+              ac.scale = (ac.scaleX + ac.scaleY) / 2;
+              ac.freeZoom = true;
+              renderGridBoard();
+              renderSelectionOverlay();
+              syncInspector();
+            };
+            const onUp = () => {
+              document.body.style.cursor = '';
+              window.removeEventListener('pointermove', onMove);
+              window.removeEventListener('pointerup', onUp);
+              window.removeEventListener('pointercancel', onUp);
+            };
+            window.addEventListener('pointermove', onMove);
+            window.addEventListener('pointerup', onUp);
+            window.addEventListener('pointercancel', onUp);
+            return;
+          }
+
+          const sx = e.clientX, sy = e.clientY;
           const orig = {
             ix: r0.ix, iy: r0.iy, iw: r0.iw, ih: r0.ih,
             baseW: r0.baseW, baseH: r0.baseH, cw: r0.cw, ch: r0.ch,
+            panX: ac.panX || 0, panY: ac.panY || 0,
           };
           const rad = (-(ac.rot || 0) * Math.PI) / 180;
           const cos = Math.cos(rad), sin = Math.sin(rad);
@@ -2804,7 +3736,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
             if (hType.includes('s')) nih = Math.max(16, orig.ih + dy);
             if (hType.includes('w')) { niw = Math.max(16, orig.iw - dx); nix = orig.ix + (orig.iw - niw); }
             if (hType.includes('n')) { nih = Math.max(16, orig.ih - dy); niy = orig.iy + (orig.ih - nih); }
-            // 自由缩放默认允许自由变形拉伸；按住 Shift 锁定等比
+            // 自由缩放默认允许自由缩放/拉伸；按住 Shift 锁定等比
             if (isCorner && ev.shiftKey) {
               if (Math.abs(niw / orig.iw - 1) >= Math.abs(nih / orig.ih - 1)) {
                 nih = Math.max(16, niw / aspect);
@@ -2814,11 +3746,14 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
                 if (hType.includes('w')) nix = orig.ix + (orig.iw - niw);
               }
             }
+            // 将局部坐标系下的中心位移旋回画布坐标系，保证旋转状态下对边锚点牢牢固定
+            const lcx = (nix + niw / 2) - (orig.ix + orig.iw / 2);
+            const lcy = (niy + nih / 2) - (orig.iy + orig.ih / 2);
             ac.scaleX = Math.max(0.05, Math.min(12, niw / Math.max(1, orig.baseW)));
             ac.scaleY = Math.max(0.05, Math.min(12, nih / Math.max(1, orig.baseH)));
             ac.scale = (ac.scaleX + ac.scaleY) / 2;
-            ac.panX = nix - (orig.cw - niw) / 2;
-            ac.panY = niy - (orig.ch - nih) / 2;
+            ac.panX = orig.panX + (lcx * cos + lcy * sin);
+            ac.panY = orig.panY + (-lcx * sin + lcy * cos);
             ac.freeZoom = true;
             renderGridBoard();
             renderSelectionOverlay();
@@ -2827,17 +3762,24 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
           const onUp = () => {
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
           };
           window.addEventListener('pointermove', onMove);
           window.addEventListener('pointerup', onUp);
+          window.addEventListener('pointercancel', onUp);
           return;
         }
 
-        // 1B-ii. 拖动格子边框自由调整大小/位置（共享边联动；按住 Shift 独立调当前格）
-        const seam = hitTestGridSeam(e.clientX, e.clientY, { singleOnly: e.shiftKey });
+        // 1B-ii. 拖动格子边框自由调整大小/位置（共享边联动；按住 Shift 或 Ctrl 独立调单格，全程保持箭头调节光标）
+        const singleMod = isSingleCellMod(e);
+        const seam = hitTestGridSeam(e.clientX, e.clientY, { singleOnly: singleMod });
         if (seam) {
           e.preventDefault();
           draggingSeam = true;
+          if (seam.single && seam.cell) {
+            state.wholeSelected = false;
+            state.activeCellId = seam.cell.id;
+          }
           pushUndo();
           const MIN_CELL = 0.04;
           const snapStops = [0.25, 1 / 3, 0.5, 2 / 3, 0.75];
@@ -2853,7 +3795,10 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
           const otherXs = state.gridCells.flatMap((c) => [c.x, c.x + c.w]).filter((v) => seam.vPos === null || Math.abs(v - seam.vPos) > 0.005);
           const otherYs = state.gridCells.flatMap((c) => [c.y, c.y + c.h]).filter((v) => seam.hPos === null || Math.abs(v - seam.hPos) > 0.005);
           const sx = e.clientX, sy = e.clientY;
+          el.viewport.classList.add('seam-dragging');
+          el.viewport.classList.toggle('single-cell-mod', singleMod);
           el.viewport.style.cursor = seam.cursor;
+          document.body.style.cursor = seam.cursor;
 
           const onMove = (ev) => {
             const dnx = (ev.clientX - sx) / Math.max(1, state.zoom * state.boardW);
@@ -2941,26 +3886,40 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
               hPos: seam.single ? seam.hPos : (seam._curH ?? seam.hPos),
             });
           };
-          const onUp = () => {
+          const onUp = (ev) => {
             draggingSeam = false;
+            el.viewport.classList.remove('seam-dragging');
+            document.body.style.cursor = '';
             el.viewport.style.cursor = '';
             renderSeamGuide(null);
+            if (lastPointer.inside) {
+              updateGridHoverCursor(ev.clientX, ev.clientY, isSingleCellMod(ev));
+            } else {
+              el.viewport.classList.remove('single-cell-mod', 'seam-hover');
+            }
             syncInspector();
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
           };
           window.addEventListener('pointermove', onMove);
           window.addEventListener('pointerup', onUp);
+          window.addEventListener('pointercancel', onUp);
           return;
         }
 
         const cellEl = e.target.closest('.col-grid-cell');
         if (!cellEl) {
-          // 拖动网格外的点阵背景直接平移整个画布
+          // 单击画布外空白背景默认选中整体画布；按下拖动（>= 4px）平滑平移整个画布
           const sx = e.clientX, sy = e.clientY;
           const bx = state.panX, by = state.panY;
-          el.viewport.classList.add('dragging');
+          let dragged = false;
           const onMove = (ev) => {
+            if (!dragged && Math.hypot(ev.clientX - sx, ev.clientY - sy) >= 4) {
+              dragged = true;
+              el.viewport.classList.add('dragging');
+            }
+            if (!dragged) return;
             state.panX = bx + (ev.clientX - sx);
             state.panY = by + (ev.clientY - sy);
             applyTransform();
@@ -2969,15 +3928,19 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
             el.viewport.classList.remove('dragging');
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
+            if (!dragged) selectWholeBoard();
           };
           window.addEventListener('pointermove', onMove);
           window.addEventListener('pointerup', onUp);
+          window.addEventListener('pointercancel', onUp);
           return;
         }
         e.preventDefault();
         const cid = Number(cellEl.dataset.cellId);
         const c = state.gridCells.find((x) => x.id === cid);
         if (!c) return;
+        state.wholeSelected = false;
         state.activeCellId = c.id;
         for (const node of el.gridLayer.querySelectorAll('.col-grid-cell')) {
           node.classList.toggle('active', Number(node.dataset.cellId) === c.id);
@@ -3145,6 +4108,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       if (itemEl) {
         e.preventDefault();
         const id = Number(itemEl.dataset.itemId);
+        state.wholeSelected = false;
         if (e.shiftKey) {
           if (state.selectedIds.has(id)) state.selectedIds.delete(id);
           else state.selectedIds.add(id);
@@ -3197,9 +4161,11 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         return;
       }
 
-      // 4. 空白处点击清除选择 / 拖动框选（按住 Shift 追加保留原选中项，按旋转后 AABB 精确判定）
+      // 4. 点击画布外默认全选整体；点击画布内空白清除选择；拖动则框选（按住 Shift 追加保留原选中项）
+      const clickedOutsideBoard = !(e.target instanceof Element && e.target.closest('#colBoard'));
       const baseSel = e.shiftKey ? new Set(state.selectedIds) : new Set();
-      if (!e.shiftKey) {
+      if (!e.shiftKey && !clickedOutsideBoard) {
+        state.wholeSelected = false;
         state.selectedIds.clear();
         renderSelectionOverlay();
         syncInspector();
@@ -3213,6 +4179,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
         const y1 = ev.clientY - vpRect.top;
         if (!activeMarquee && Math.hypot(x1 - x0, y1 - y0) > 5) {
           activeMarquee = true;
+          state.wholeSelected = false;
           el.marquee.classList.remove('hidden');
         }
         if (!activeMarquee) return;
@@ -3241,6 +4208,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       const onUp = () => {
         el.marquee.classList.add('hidden');
         if (activeMarquee) syncInspector();
+        else if (clickedOutsideBoard && !e.shiftKey) selectWholeBoard();
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
       };
@@ -3326,7 +4294,11 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       syncInspector();
     });
 
-    // 拼贴全局样式（比例圆角 0~50% / 柔和投影，对全部已有与新加图片即时生效）
+    // 拼贴全局样式（间距 / 比例圆角 0~50% / 柔和投影，对全部已有与新加图片即时生效）
+    el.inpGap?.addEventListener('input', () => {
+      state.gap = Math.max(0, Math.min(48, parseInt(el.inpGap.value, 10) || 0));
+      if (el.valGap) el.valGap.textContent = `${state.gap}px`;
+    });
     el.inpRadius.addEventListener('pointerdown', () => pushUndo());
     el.inpRadius.addEventListener('input', () => {
       state.radius = Math.max(0, Math.min(50, parseInt(el.inpRadius.value, 10) || 0));
@@ -3397,7 +4369,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
     el.btnExportBottom?.addEventListener('click', handleExport);
     el.btnCopyImg?.addEventListener('click', handleCopy);
     el.btnSendTrace.addEventListener('click', handleSendToTrace);
-    el.btnSendTraceTab.addEventListener('click', handleSendToTrace);
+    el.btnSendTraceTab?.addEventListener('click', handleSendToTrace);
 
     window.addEventListener('blur', () => {
       if (state.spaceDown) {
@@ -3467,9 +4439,7 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       if (mod && e.key.toLowerCase() === 'd' && !inInput) { e.preventDefault(); duplicateSelected(); return true; }
       if (mod && e.key.toLowerCase() === 'a' && !inInput) {
         e.preventDefault();
-        state.selectedIds = new Set(state.items.map((it) => it.id));
-        renderSelectionOverlay();
-        syncInspector();
+        selectWholeBoard();
         return true;
       }
       if (mod && e.key.toLowerCase() === 'b' && !inInput) { e.preventDefault(); state.trayOpen = !state.trayOpen; renderTray(); return true; }
@@ -3478,6 +4448,21 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       if (mod && e.key === '-') { e.preventDefault(); zoomByFactor(0.8); return true; }
       if (inInput || mod || e.altKey) return false;
 
+      if (state.alignPopOpen && e.key === 'Escape') {
+        setAlignPopover(false);
+        return true;
+      }
+      if (state.cropRect && !inInput) {
+        if (e.key === 'Enter') { e.preventDefault(); applyCrop(); return true; }
+        if (e.key === 'Escape') { e.preventDefault(); cancelCrop(); return true; }
+      }
+      if (e.key === 'Escape' && state.wholeSelected && !inInput) {
+        state.wholeSelected = false;
+        if (state.mode === 'free') state.selectedIds.clear();
+        renderBoard();
+        syncInspector();
+        return true;
+      }
       if (e.code === 'Space' && !e.repeat) {
         e.preventDefault();
         state.spaceDown = true;
@@ -3486,16 +4471,26 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
       }
       const kl = e.key.toLowerCase();
       if (kl === 'v') { setTool('select'); return true; }
-      if (kl === 'h') { flipSelected('h'); return true; }
+      if (kl === 'h') {
+        if (state.wholeSelected) flipWholeCanvas('h');
+        else flipSelected('h');
+        return true;
+      }
       if (state.mode === 'free') {
         // 轻绘 / CorelDRAW 同款对齐快捷键 + PageUp/PageDown 调图层先后
+        if (kl === 'c' && (state.selectedIds.size === 0 || state.wholeSelected)) { e.preventDefault(); enterCropMode(); return true; }
         if (kl === 'l' && state.selectedIds.size > 0) { e.preventDefault(); alignSelected('left'); return true; }
         if (kl === 'c' && state.selectedIds.size > 0) { e.preventDefault(); alignSelected('centerX'); return true; }
         if (kl === 'r' && !e.shiftKey && state.selectedIds.size > 0) { e.preventDefault(); alignSelected('right'); return true; }
         if (kl === 't' && state.selectedIds.size > 0) { e.preventDefault(); alignSelected('top'); return true; }
         if (kl === 'e' && state.selectedIds.size > 0) { e.preventDefault(); alignSelected('centerY'); return true; }
         if (kl === 'b' && state.selectedIds.size > 0) { e.preventDefault(); alignSelected('bottom'); return true; }
-        if (kl === 'r' && e.shiftKey && state.selectedIds.size > 0) { e.preventDefault(); rotateSelected90(); return true; }
+        if (kl === 'r' && e.shiftKey) {
+          e.preventDefault();
+          if (state.wholeSelected || state.selectedIds.size === 0) rotateWholeCanvas(90);
+          else rotateSelected90();
+          return true;
+        }
         if (e.key === 'PageUp' && state.selectedIds.size > 0) {
           e.preventDefault();
           reorderSelected(e.shiftKey ? 'top' : 'up');
@@ -3507,12 +4502,17 @@ export function createCollageWorkbench({ getTraceDocs, buildTraceDocSvg, sendToT
           return true;
         }
       } else if (kl === 'r') {
-        rotateSelected90();
+        if (state.wholeSelected) rotateWholeCanvas(90);
+        else rotateSelected90();
+        return true;
+      } else if (kl === 'c') {
+        e.preventDefault();
+        enterCropMode();
         return true;
       }
       if (e.key === 'Backspace' || e.key === 'Delete') {
         if (state.mode === 'grid') {
-          if (activeCell()?.assetId || state.gridCells.length > 1) {
+          if (!state.wholeSelected && (activeCell()?.assetId || state.gridCells.length > 1)) {
             e.preventDefault();
             deleteOrClearActiveCell();
             return true;

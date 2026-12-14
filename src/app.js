@@ -44,6 +44,8 @@ import {
 import { bridge, onHostEvent, formatPlatformText, applyPlatformLabels } from './bridge.js';
 import { createRoasterySamplePng, createSealScanSamplePng } from './samples.js';
 import { createCollageWorkbench } from './collage.js';
+import { initLiquidGlass, attachVernierZoom } from './liquid-glass.js';
+import { initSpectrumColorPicker } from './spectrum-picker.js';
 
 const $ = (id) => document.getElementById(id);
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -1060,11 +1062,19 @@ function prepareRaster(doc, { forPreview = true } = {}) {
   return { base64: pngUrl.split(',')[1], scale, overrideCli: null, carrierHint: null, brandColors: [] };
 }
 
+let activeRangeDrag = false;
+let pendingTraceAfterDrag = false;
+
 function scheduleTrace(delay = 140) {
   const doc = activeDoc();
   if (!doc) return;
   if (!appState.liveTrace) {
     markDocStale(doc);
+    return;
+  }
+  // 拖动参数滑块期间暂缓重算，松手后立即执行，彻底避免大图描摹卡顿拖动手感
+  if (activeRangeDrag) {
+    pendingTraceAfterDrag = true;
     return;
   }
   clearTimeout(debounceTimer);
@@ -1257,13 +1267,13 @@ function renderVectorSvg() {
       el.setAttribute('fill', fill);
       el.setAttribute('fill-opacity', appState.dimFillInNodes ? '0.28' : '0.88');
       const highlight = doc.selectedColor === p.origColor;
-      el.setAttribute('stroke', highlight ? '#0c006e' : (doc.config.hierarchical === 'cutout' ? '#0c006e' : '#4a4843'));
+      el.setAttribute('stroke', highlight ? '#2563eb' : (doc.config.hierarchical === 'cutout' ? '#2563eb' : '#4a4843'));
       el.setAttribute('stroke-width', highlight ? '2' : '1.25');
       el.setAttribute('vector-effect', 'non-scaling-stroke');
     } else {
       el.setAttribute('fill', fill);
       if (doc.selectedColor && doc.selectedColor === p.origColor && appState.tab === 'palette') {
-        el.setAttribute('stroke', '#0c006e');
+        el.setAttribute('stroke', '#2563eb');
         el.setAttribute('stroke-width', '1.8');
         el.setAttribute('vector-effect', 'non-scaling-stroke');
       }
@@ -1286,8 +1296,6 @@ function renderVectorSvg() {
 
 function renderRoiBoxes() {
   const doc = activeDoc();
-  const inv = doc ? 1 / Math.max(0.05, doc.zoom) : 1;
-  const bw = `${(2 * inv).toFixed(2)}px`;
   const applyBox = (el, box) => {
     if (!el) return;
     if (!box || box.w <= 0.002 || box.h <= 0.002) {
@@ -1299,9 +1307,9 @@ function renderRoiBoxes() {
     el.style.top = `${(box.y * 100).toFixed(3)}%`;
     el.style.width = `${(box.w * 100).toFixed(3)}%`;
     el.style.height = `${(box.h * 100).toFixed(3)}%`;
-    el.style.borderWidth = bw;
+    el.style.borderWidth = '2px';
     const tag = el.querySelector('span');
-    if (tag) tag.style.transform = `scale(${inv.toFixed(3)})`;
+    if (tag) tag.style.transform = '';
   };
   applyBox(ui.roiSampleBox, doc?.sampleBox);
   applyBox(ui.roiTargetBox, doc?.targetBox);
@@ -1382,7 +1390,7 @@ function updateNodeOverlay() {
         rects.push(`<rect data-node-key="${pt.key}" x="${(pt.x - sqHalf).toFixed(2)}" y="${(pt.y - sqHalf).toFixed(2)}" width="${sq}" height="${sq}"/>`);
       }
     }
-    chunks.push(`<g fill="#ffffff" stroke="#0c006e" stroke-width="${sw}">${rects.join('')}</g>`);
+    chunks.push(`<g fill="#ffffff" stroke="#2563eb" stroke-width="${sw}">${rects.join('')}</g>`);
   }
   if (smooths.length > 0) {
     const circs = [];
@@ -1577,7 +1585,18 @@ function activeViewportRect(targetEl = null) {
 function applyTransform() {
   const doc = activeDoc();
   if (!doc) return;
-  const tf = `translate(${doc.panX}px, ${doc.panY}px) scale(${doc.zoom})`;
+  // 按真实显示像素尺寸渲染画板与 SVG（不使用 CSS scale()），确保 Windows WebView2 (Chromium/Skia)
+  // 在任意缩放倍率与 DPI 下均以原生像素重新光栅化矢量曲线与棋盘格，彻底消除放大发虚
+  const wStr = `${Math.max(1, doc.width * doc.zoom).toFixed(2)}px`;
+  const hStr = `${Math.max(1, doc.height * doc.zoom).toFixed(2)}px`;
+  for (const b of [ui.artboard, ui.sideBoardLeft, ui.sideBoardRight]) {
+    if (b.style.width !== wStr) b.style.width = wStr;
+    if (b.style.height !== hStr) b.style.height = hStr;
+  }
+  const dpr = window.devicePixelRatio || 1;
+  const snapX = Math.round(doc.panX * dpr) / dpr;
+  const snapY = Math.round(doc.panY * dpr) / dpr;
+  const tf = `translate(${snapX}px, ${snapY}px)`;
   ui.artboardTransform.style.transform = tf;
   ui.sideTfLeft.style.transform = tf;
   ui.sideTfRight.style.transform = tf;
@@ -1586,7 +1605,8 @@ function applyTransform() {
   ui.statusZoom.textContent = `${pct}%`;
   const ratio = zoomToSlider(doc.zoom);
   ui.zoomFill.style.width = `${(ratio * 100).toFixed(1)}%`;
-  ui.zoomThumb.style.left = `calc(${(ratio * 100).toFixed(1)}% - 3px)`;
+  ui.zoomThumb.style.left = `calc(${(ratio * 100).toFixed(1)}% - 6px)`;
+  window.__lgSyncVernier?.('zoomVernier', ratio);
   if (appState.view === 'nodes') {
     updateNodeOverlay();
   }
@@ -1612,14 +1632,15 @@ function fitCanvas() {
   if (!doc) return;
   const rect = activeViewportRect();
   if (rect.width < 40 || rect.height < 40) return;
-  const padX = appState.view === 'side' ? 32 : 76;
+  const padLeft = appState.view === 'side' ? 76 : 84;
+  const padRight = appState.view === 'side' ? 28 : 44;
   const padTop = appState.view === 'side' ? 84 : 86;
   const padBot = 58;
-  const availW = Math.max(100, rect.width - padX * 2);
+  const availW = Math.max(100, rect.width - padLeft - padRight);
   const availH = Math.max(100, rect.height - padTop - padBot);
   const z = Math.min(availW / doc.width, availH / doc.height, 2.2);
   doc.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
-  doc.panX = (rect.width - doc.width * doc.zoom) / 2;
+  doc.panX = padLeft + (availW - doc.width * doc.zoom) / 2;
   doc.panY = padTop + (availH - doc.height * doc.zoom) / 2;
   applyTransform();
 }
@@ -2644,26 +2665,22 @@ function bindEvents() {
     renderPalettePanel();
   });
 
-  // 穿孔点阵 ZOOM 触控条拖动
-  const setZoomFromTrackEvent = (e) => {
-    const doc = activeDoc();
-    if (!doc) return;
-    const rect = ui.zoomTrack.getBoundingClientRect();
-    const t = (e.clientX - rect.left) / rect.width;
-    const vp = activeViewportRect();
-    zoomAtPoint(sliderToZoom(t), vp.left + vp.width / 2, vp.top + vp.height / 2);
-  };
-  ui.zoomTouchbar.addEventListener('pointerdown', (e) => {
-    if (!activeDoc()) return;
-    ui.zoomTouchbar.setPointerCapture(e.pointerId);
-    setZoomFromTrackEvent(e);
-    const onMove = (ev) => setZoomFromTrackEvent(ev);
-    const onUp = () => {
-      ui.zoomTouchbar.removeEventListener('pointermove', onMove);
-      ui.zoomTouchbar.removeEventListener('pointerup', onUp);
-    };
-    ui.zoomTouchbar.addEventListener('pointermove', onMove);
-    ui.zoomTouchbar.addEventListener('pointerup', onUp);
+  // 右上角磁力游标精密刻度尺缩放（定稿 Vernier 物理惯性阻尼）
+  attachVernierZoom({
+    id: 'zoomVernier',
+    container: ui.zoomTouchbar,
+    canvas: $('zoomVernier'),
+    getRatio: () => {
+      const doc = activeDoc();
+      return doc ? zoomToSlider(doc.zoom) : 0.35;
+    },
+    onChangeRatio: (ratio) => {
+      const doc = activeDoc();
+      if (!doc) return;
+      const vp = activeViewportRect();
+      zoomAtPoint(sliderToZoom(ratio), vp.left + vp.width / 2, vp.top + vp.height / 2);
+    },
+    onReset: () => fitCanvas(),
   });
   ui.btnZoomFit.addEventListener('click', fitCanvas);
 
@@ -3159,11 +3176,25 @@ function bindEvents() {
     scheduleTrace(40);
   });
 
-  // 精调滑块（按下开始拖动时记 1 步上一步快照）
+  // 精调滑块（按下开始拖动时记 1 步上一步快照；拖动期间锁定 120fps 手感，松手即刻触发重描）
   const trackTraceSliderUndo = (el) => {
     el.addEventListener('pointerdown', () => {
       const d = activeDoc();
       if (d) pushTraceHistory(d, 'config');
+      activeRangeDrag = true;
+      pendingTraceAfterDrag = false;
+      clearTimeout(debounceTimer);
+      const endDrag = () => {
+        window.removeEventListener('pointerup', endDrag);
+        window.removeEventListener('pointercancel', endDrag);
+        activeRangeDrag = false;
+        if (pendingTraceAfterDrag) {
+          pendingTraceAfterDrag = false;
+          scheduleTrace(40);
+        }
+      };
+      window.addEventListener('pointerup', endDrag);
+      window.addEventListener('pointercancel', endDrag);
     });
   };
   [ui.inpSimplify, ui.inpWatershed, ui.inpColorPrecision, ui.inpGradientStep, ui.inpThreshold, ui.inpAdaptiveT, ui.inpSpeckle, ui.inpContrast, ui.inpBrightness].forEach(trackTraceSliderUndo);
@@ -3241,7 +3272,7 @@ function bindEvents() {
     pushTraceHistory(doc, 'config');
     doc.config.adaptive = !doc.config.adaptive;
     syncTraceControls();
-    scheduleTrace(40);
+    scheduleTrace(240);
   });
   ui.togMaxColors.addEventListener('click', () => {
     const doc = activeDoc();
@@ -3250,7 +3281,7 @@ function bindEvents() {
     doc.config.useMaxColors = !doc.config.useMaxColors;
     if (doc.config.useMaxColors) doc.config.usePalette = false;
     syncTraceControls();
-    scheduleTrace(60);
+    scheduleTrace(240);
   });
   ui.btnColorsUp.addEventListener('click', () => {
     const doc = activeDoc();
@@ -3278,18 +3309,20 @@ function bindEvents() {
     syncTraceControls();
     if (doc.traceModel && doc.config.mode === 'spline') {
       if (doc.usedSubpixel || doc.usedVectorFree) {
-        scheduleTrace(doc.usedVectorFree ? 120 : 0);
+        scheduleTrace(240);
         return;
       }
-      applyStraightenToModel(doc.traceModel, doc.config.straightenLines !== false, doc.editedPathIds);
-      doc.nodeEditRev = (doc.nodeEditRev || 0) + 1;
-      doc.svgEstCache = null;
-      appState.lastNodeCache = null;
-      renderVectorSvg();
-      updateNodeOverlay();
-      updateTelemetry();
-      renderBatchDock();
-      if (appState.tab === 'export') updateExportEstimate();
+      setTimeout(() => {
+        applyStraightenToModel(doc.traceModel, doc.config.straightenLines !== false, doc.editedPathIds);
+        doc.nodeEditRev = (doc.nodeEditRev || 0) + 1;
+        doc.svgEstCache = null;
+        appState.lastNodeCache = null;
+        renderVectorSvg();
+        updateNodeOverlay();
+        updateTelemetry();
+        renderBatchDock();
+        if (appState.tab === 'export') updateExportEstimate();
+      }, 180);
     }
   });
   ui.togDefringe?.addEventListener('click', () => {
@@ -3298,7 +3331,7 @@ function bindEvents() {
     pushTraceHistory(doc, 'config');
     doc.config.defringe = doc.config.defringe === false;
     syncTraceControls();
-    scheduleTrace(80);
+    scheduleTrace(240);
   });
   ui.togPreserveShadows?.addEventListener('click', () => {
     const doc = activeDoc();
@@ -3310,7 +3343,7 @@ function bindEvents() {
       doc.config.usePalette = false;
     }
     syncTraceControls();
-    scheduleTrace(80);
+    scheduleTrace(240);
   });
   ui.btnBatchPrev?.addEventListener('click', () => {
     ui.batchList?.scrollBy({ left: -240, behavior: 'smooth' });
@@ -3332,29 +3365,31 @@ function bindEvents() {
     doc.config.autoRemoveBg = !doc.config.autoRemoveBg;
     syncTraceControls();
     if (doc.traceModel) {
-      if (doc.traceModel.hasOwnBg || (doc.config.clustering !== 'bw' && !doc.config.gradientOutline)) {
-        if (doc.traceModel.outerBgPathIds?.length) {
-          for (const pid of doc.traceModel.outerBgPathIds) {
-            if (doc.config.autoRemoveBg) doc.deletedIds.add(pid);
-            else doc.deletedIds.delete(pid);
-          }
-        } else {
-          const bg = doc.traceModel.colors.find((c) => c.isLikelyBg)
-            || doc.traceModel.colors.find((c) => isLightNeutral(c.origColor) || isDarkNeutral(c.origColor));
-          if (bg) {
-            if (doc.config.autoRemoveBg) doc.hiddenColors.add(bg.origColor);
-            else doc.hiddenColors.delete(bg.origColor);
+      setTimeout(() => {
+        if (doc.traceModel.hasOwnBg || (doc.config.clustering !== 'bw' && !doc.config.gradientOutline)) {
+          if (doc.traceModel.outerBgPathIds?.length) {
+            for (const pid of doc.traceModel.outerBgPathIds) {
+              if (doc.config.autoRemoveBg) doc.deletedIds.add(pid);
+              else doc.deletedIds.delete(pid);
+            }
+          } else {
+            const bg = doc.traceModel.colors.find((c) => c.isLikelyBg)
+              || doc.traceModel.colors.find((c) => isLightNeutral(c.origColor) || isDarkNeutral(c.origColor));
+            if (bg) {
+              if (doc.config.autoRemoveBg) doc.hiddenColors.add(bg.origColor);
+              else doc.hiddenColors.delete(bg.origColor);
+            }
           }
         }
-      }
-      appState.lastNodeCache = null;
-      renderVectorSvg();
-      updateNodeOverlay();
-      renderPalettePanel();
-      renderMiniPalette();
-      updateTelemetry();
-      updateQuickBgLed();
-      updateUndoBtn();
+        appState.lastNodeCache = null;
+        renderVectorSvg();
+        updateNodeOverlay();
+        renderPalettePanel();
+        renderMiniPalette();
+        updateTelemetry();
+        updateQuickBgLed();
+        updateUndoBtn();
+      }, 160);
     }
   });
 
@@ -3513,7 +3548,7 @@ function bindEvents() {
     if (!doc) return;
     const hex = normalizeHex(ui.inpHexColor.value);
     if (!hex) {
-      showToast('颜色格式不正确', '请输入如 #0C006E 的 6 位 HEX 色值', { error: true });
+      showToast('颜色格式不正确', '请输入如 #2563EB 的 6 位 HEX 色值', { error: true });
       return;
     }
     pushTraceHistory(doc, 'config');
@@ -4039,4 +4074,27 @@ function escapeHtml(s) {
   }[ch]));
 }
 
+function syncRangeFill(el) {
+  if (!el || el.type !== 'range') return;
+  const min = parseFloat(el.min) || 0;
+  const max = parseFloat(el.max) || 100;
+  const val = parseFloat(el.value) || 0;
+  const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+  el.style.setProperty('--pct', `${pct.toFixed(1)}%`);
+}
+function syncAllRangeFills() {
+  for (const r of document.querySelectorAll('input.ts-range')) syncRangeFill(r);
+}
+document.addEventListener('input', (e) => {
+  if (e.target instanceof HTMLInputElement && e.target.classList.contains('ts-range')) {
+    syncRangeFill(e.target);
+  }
+});
+document.addEventListener('click', () => requestAnimationFrame(syncAllRangeFills));
+
 init();
+requestAnimationFrame(() => {
+  syncAllRangeFills();
+  initLiquidGlass();
+  initSpectrumColorPicker();
+});
