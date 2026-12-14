@@ -1675,9 +1675,27 @@ export function initLiquidGlass() {
     });
   };
 
-  new MutationObserver(() => rebuildOnThemeOrFont()).observe(document.documentElement, {
+  const refreshAllLayouts = () => {
+    requestAnimationFrame(() => {
+      for (const c of segControllers) {
+        c.backReady = false;
+        if (c.host.offsetParent !== null) c.snapNow();
+      }
+      for (const c of dockControllers) {
+        c.backReady = false;
+        if (c.dock.offsetParent !== null) c.snapToActive();
+      }
+    });
+  };
+  window.__lgRefreshAll = refreshAllLayouts;
+
+  new MutationObserver((records) => {
+    const langChanged = records.some((r) => r.attributeName === 'data-lang');
+    if (langChanged) refreshAllLayouts();
+    else rebuildOnThemeOrFont();
+  }).observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ['data-theme'],
+    attributeFilter: ['data-theme', 'data-lang'],
   });
 
   const appEl = document.getElementById('app');

@@ -3456,6 +3456,35 @@ body.is-mac .traffic-spacer {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.lang-btn {
+  width: auto;
+  min-width: 32px;
+  padding: 0 7px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--ink-2);
+}
+.lang-btn:hover {
+  color: var(--ink);
+}
+
+/* 英文界面排版适配（保持单行利落、无裁切拥挤） */
+html[data-lang="en"] .brand-tag { display: none; }
+html[data-lang="en"] .ws-tab { padding: 0 13px; font-size: 12px; }
+html[data-lang="en"] .vkey { padding: 0 9px; font-size: 11.5px; }
+html[data-lang="en"] .seg-tab { font-size: 12px; }
+html[data-lang="en"] .preset-btn span { font-size: 10.5px; letter-spacing: -0.01em; }
+html[data-lang="en"] .kbtn { font-size: 11px; padding: 0 5px; }
+html[data-lang="en"] #grpExportFmt { grid-template-columns: 0.72fr 1.28fr 1.08fr 0.72fr; }
+html[data-lang="en"] #grpExportFmt .kbtn { font-size: 10.5px; padding: 0 3px; }
+html[data-lang="en"] .col-tpl-tabs button { font-size: 10.5px; padding: 0 4px; }
+html[data-lang="en"] .key-hud { font-size: 10px; gap: 5px; }
+html[data-lang="en"] .align-popover { width: 214px; padding: 10px; }
+html[data-lang="en"] .align-popover .pop-btn { font-size: 10.5px; padding: 0 6px; }
+html[data-lang="en"] .align-popover .pop-primary-btn { font-size: 11.5px; padding: 0 8px; }
+html[data-lang="en"] .strip-stats .st-item { gap: 4px; }
 
 /* 顶栏正中 Apple 分段工作台切换胶囊 */
 .ws-switcher {

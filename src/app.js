@@ -46,6 +46,7 @@ import { createRoasterySamplePng, createSealScanSamplePng } from './samples.js';
 import { createCollageWorkbench } from './collage.js';
 import { initLiquidGlass, attachVernierZoom } from './liquid-glass.js';
 import { initSpectrumColorPicker } from './spectrum-picker.js';
+import { initI18n, applyI18nToTree } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -335,6 +336,7 @@ async function init() {
   if (bridge.isMac()) {
     document.body.classList.add('is-mac');
   }
+  initI18n();
   applyTheme(appState.theme, false);
   applyBg(appState.bg);
   renderPresets();
@@ -414,6 +416,7 @@ async function init() {
   setTool(appState.tool, false);
   setView(appState.view);
   syncAllUI();
+  applyI18nToTree(document.body);
   bridge.notifyReady();
 }
 
