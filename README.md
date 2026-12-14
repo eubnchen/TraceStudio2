@@ -50,6 +50,9 @@ zsh scripts/build-all.sh
 
 ## 更新日志
 
+### v1.3.1
+- 恢复顶栏软件主名称显示为 **「描摹工作台」**（副标 `TraceStudio2`），修正此前界面改版误显示为「描拼」的问题。
+
 ### v1.3.0
 - **Windows 矢量渲染清晰度根治**：移除 `.artboard-transform` 与按钮静态 `will-change: transform`，并将画布缩放改为真实显示像素尺寸 + 设备像素对齐平移（彻底消除 Windows WebView2 / Chromium 在放大或分数 DPI 下锁定低分位图导致的矢量边缘发虚与棋盘格模糊）；为 SVG 启用 `shape-rendering: geometricPrecision`，将透明棋盘格升级为无斜线接缝的 `conic-gradient`，并配置 `MainForm` `AutoScaleMode.Dpi` 与 `_webView.ZoomFactor = 1.0`。
 - **Apple 液态玻璃交互升级**：接入 WebGL2 液态玻璃悬浮胶囊与分段滑块、磁力游标精密刻度尺缩放条、Apple Glass Spectrum Loupe 光学放大镜取色器（保留 12 格预选色并支持 HEX/RGB 实时精调）、流畅无卡顿参数滑块与流体开关，以及醒目的橙色液态玻璃导出主按钮。

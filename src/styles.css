@@ -3406,12 +3406,14 @@ body.is-mac .traffic-spacer {
 .brand-name {
   font-size: 14px;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
   color: var(--ink);
 }
 .brand-tag {
   font-size: 10.5px;
   font-weight: 600;
+  white-space: nowrap;
   color: var(--ink-2);
   background: var(--seg-bg);
   padding: 2px 7px;
