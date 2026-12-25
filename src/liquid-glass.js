@@ -467,6 +467,7 @@ export function initLiquidGlass() {
     { sel: '.ws-switcher', itemSel: '.ws-tab', activeSel: '.ws-tab.pressed' },
     { sel: '#viewModes', itemSel: '.vkey', activeSel: '.vkey.pressed' },
     { sel: '.col-mode-switch', itemSel: '.vkey', activeSel: '.vkey.pressed' },
+    { sel: '#secModes', itemSel: '.vkey', activeSel: '.vkey.pressed' },
     { sel: '.seg:not(.seg-2)', itemSel: '.seg-tab', activeSel: '.seg-tab.on' },
     { sel: '.seg.seg-2', itemSel: '.seg-tab', activeSel: '.seg-tab.on' },
   ];

@@ -2088,9 +2088,13 @@ body.is-mac .traffic-spacer {
   background: var(--green);
 }
 
-/* ==================== 双工作台模式切换 ==================== */
-.app[data-workspace="trace"] .only-collage { display: none !important; }
-.app[data-workspace="collage"] .only-trace { display: none !important; }
+/* ==================== 三工作台模式切换 ==================== */
+.app[data-workspace="trace"] .only-collage,
+.app[data-workspace="trace"] .only-security { display: none !important; }
+.app[data-workspace="collage"] .only-trace,
+.app[data-workspace="collage"] .only-security { display: none !important; }
+.app[data-workspace="security"] .only-trace,
+.app[data-workspace="security"] .only-collage { display: none !important; }
 
 .ws-switcher {
   display: inline-flex;
@@ -5254,6 +5258,253 @@ html[data-lang="en"] .strip-stats .st-item { gap: 4px; }
     linear-gradient(45deg, transparent 75%, #27272c 75%),
     linear-gradient(-45deg, transparent 75%, #27272c 75%);
 }
+
+/* ==================== 防伪制作工作台专属样式 ==================== */
+.sec-board {
+  background-color: #ffffff;
+  border-radius: 6px;
+}
+.sec-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  shape-rendering: geometricPrecision;
+}
+.sec-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.sec-preset-card {
+  height: 30px;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--seg-bg);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.14s, border-color 0.14s, color 0.14s;
+}
+.sec-preset-card:hover {
+  background: var(--panel);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.sec-preset-card.on {
+  background: rgba(37, 99, 235, 0.11);
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.22);
+}
+.only-security .pane {
+  padding-right: 16px;
+  scrollbar-gutter: stable;
+}
+.sec-check-pill {
+  font-size: 10px;
+  font-weight: 700;
+  color: #15803d;
+  background: rgba(22, 163, 74, 0.12);
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.sec-check-pill.warn {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.16);
+}
+.sec-spec-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sec-spec-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.sec-spec-row b {
+  font-weight: 600;
+  color: var(--ink);
+  text-align: right;
+}
+.sec-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sec-mini-group {
+  width: 138px;
+  flex-shrink: 0;
+}
+.sec-mini-group .kbtn {
+  height: 22px;
+  font-size: 10.5px;
+  padding: 0 4px;
+}
+.sec-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sec-input-row label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  min-width: 44px;
+  flex-shrink: 0;
+}
+.sec-text-inp {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.sec-text-inp:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+.sec-mask-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: var(--seg-bg);
+  border: 1px solid var(--line);
+}
+.sec-mask-thumb {
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
+  object-fit: contain;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.sec-mask-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sub-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.kgroup.c5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+.sec-compact-kgroup .kbtn {
+  padding: 0 3px;
+  font-size: 11px;
+}
+.sec-ink-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 0 2px;
+}
+.sec-ink-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.sec-ink-chip input[type="color"] {
+  width: 24px;
+  height: 22px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 1px;
+  background: transparent;
+  cursor: pointer;
+}
+.sec-dual-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.sec-dim-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.sec-dim-inputs label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2);
+  background: var(--seg-bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 3px 8px;
+}
+.sec-dim-inputs input {
+  flex: 1;
+  min-width: 0;
+  width: 44px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: right;
+  outline: none;
+}
+.sec-tip {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+.sec-export-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+.sec-export-actions .primary-cta {
+  width: 100%;
+  height: 36px;
+}
+html[data-lang="en"] .sec-preset-card { font-size: 10px; padding: 0 4px; }
+html[data-lang="en"] .sec-compact-kgroup .kbtn { font-size: 10px; padding: 0 2px; }
+html[data-lang="en"] .sec-input-row label { min-width: 54px; font-size: 11px; }
+html[data-lang="en"] #secModes .vkey { padding: 0 8px; font-size: 11px; }
 
 
 

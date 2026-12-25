@@ -28,7 +28,7 @@ internal sealed class MainForm : Form
     private static readonly string AppVersion =
         typeof(MainForm).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0]
         ?? typeof(MainForm).Assembly.GetName().Version?.ToString(3)
-        ?? "1.4.0";
+        ?? "1.5.0";
 
     private static readonly HashSet<string> SupportedExts = new(StringComparer.OrdinalIgnoreCase)
     {

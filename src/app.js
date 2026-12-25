@@ -44,6 +44,7 @@ import {
 import { bridge, onHostEvent, formatPlatformText, applyPlatformLabels } from './bridge.js';
 import { createRoasterySamplePng, createSealScanSamplePng } from './samples.js';
 import { createCollageWorkbench } from './collage.js';
+import { createSecurityWorkbench } from './security.js';
 import { initLiquidGlass, attachVernierZoom } from './liquid-glass.js';
 import { initSpectrumColorPicker } from './spectrum-picker.js';
 import { initI18n, applyI18nToTree } from './i18n.js';
@@ -61,6 +62,7 @@ const ui = {
   titlebar: $('titlebar'),
   wsBtnTrace: $('wsBtnTrace'),
   wsBtnCollage: $('wsBtnCollage'),
+  wsBtnSecurity: $('wsBtnSecurity'),
   btnOpenTop: $('btnOpenTop'),
   btnDockAdd: $('btnDockAdd'),
   batchMultiActions: $('batchMultiActions'),
@@ -310,18 +312,24 @@ const appState = {
 let debounceTimer = null;
 let toastTimer = null;
 let collage = null;
+let security = null;
 
 function setWorkspace(ws) {
-  const next = ws === 'collage' ? 'collage' : 'trace';
+  const next = ws === 'collage' ? 'collage' : (ws === 'security' ? 'security' : 'trace');
   if (appState.workspace === next) return;
   appState.workspace = next;
   ui.app.dataset.workspace = next;
   const isTrace = next === 'trace';
+  const isCollage = next === 'collage';
+  const isSecurity = next === 'security';
   ui.wsBtnTrace.classList.toggle('pressed', isTrace);
   ui.wsBtnTrace.setAttribute('aria-selected', String(isTrace));
-  ui.wsBtnCollage.classList.toggle('pressed', !isTrace);
-  ui.wsBtnCollage.setAttribute('aria-selected', String(!isTrace));
-  collage?.setActive(!isTrace);
+  ui.wsBtnCollage.classList.toggle('pressed', isCollage);
+  ui.wsBtnCollage.setAttribute('aria-selected', String(isCollage));
+  ui.wsBtnSecurity?.classList.toggle('pressed', isSecurity);
+  ui.wsBtnSecurity?.setAttribute('aria-selected', String(isSecurity));
+  collage?.setActive(isCollage);
+  security?.setActive(isSecurity);
   if (isTrace && activeDoc()) {
     requestAnimationFrame(() => applyTransform());
   }
@@ -355,6 +363,10 @@ async function init() {
     },
     showToast,
   });
+  security = createSecurityWorkbench({
+    getActiveTraceDoc: () => activeDoc(),
+    showToast,
+  });
   bindEvents();
 
   const info = await bridge.getRuntimeInfo();
@@ -372,11 +384,12 @@ async function init() {
   // 监听原生壳主动推送的菜单/文件事件（按当前激活工作台路由）
   onHostEvent((name, detail) => {
     const inCol = appState.workspace === 'collage';
-    if (name === 'open') { inCol ? collage?.openFiles() : triggerOpenFiles(); }
-    else if (name === 'copySvg') { inCol ? collage?.copyCollage() : handleCopySvg(); }
-    else if (name === 'export') { inCol ? collage?.exportCollage() : handleExportSingle(); }
-    else if (name === 'undo') { inCol ? collage?.undo() : handleUndo(); }
-    else if (name === 'redo') { inCol ? collage?.redo() : handleRedo(); }
+    const inSec = appState.workspace === 'security';
+    if (name === 'open') { inCol ? collage?.openFiles() : (inSec ? security?.openFiles() : triggerOpenFiles()); }
+    else if (name === 'copySvg') { inCol ? collage?.copyCollage() : (inSec ? security?.copySvg() : handleCopySvg()); }
+    else if (name === 'export') { inCol ? collage?.exportCollage() : (inSec ? security?.exportFile() : handleExportSingle()); }
+    else if (name === 'undo') { inCol ? collage?.undo() : (inSec ? security?.undo() : handleUndo()); }
+    else if (name === 'redo') { inCol ? collage?.redo() : (inSec ? security?.redo() : handleRedo()); }
     else if (name === 'switchWorkspace' && detail?.workspace) { setWorkspace(detail.workspace); }
     else if (name === 'setView' && detail?.view) {
       setWorkspace('trace');
@@ -394,21 +407,28 @@ async function init() {
       const active = Boolean(detail?.active);
       if (inCol) {
         ui.dropOverlay.classList.add('hidden');
+        security?.setDropOverlay(false);
         collage?.setDropOverlay(active, detail?.point || null);
+      } else if (inSec) {
+        ui.dropOverlay.classList.add('hidden');
+        collage?.setDropOverlay(false, null);
+        security?.setDropOverlay(active);
       } else {
         collage?.setDropOverlay(false, null);
+        security?.setDropOverlay(false);
         ui.dropOverlay.classList.toggle('hidden', !active);
       }
     }
     else if (name === 'hostToast' && detail?.title) {
       showToast(detail.title, detail.sub || '', { error: Boolean(detail.error), duration: detail.error ? 3600 : 2800 });
     }
-    else if (name === 'zoomFit') { inCol ? collage?.fitCanvas() : fitCanvas(); }
-    else if (name === 'zoomIn') { inCol ? collage?.zoomByFactor(1.25) : zoomByFactor(1.25); }
-    else if (name === 'zoomOut') { inCol ? collage?.zoomByFactor(0.8) : zoomByFactor(0.8); }
+    else if (name === 'zoomFit') { inCol ? collage?.fitCanvas() : (inSec ? security?.fitCanvas() : fitCanvas()); }
+    else if (name === 'zoomIn') { inCol ? collage?.zoomByFactor(1.25) : (inSec ? security?.zoomByFactor(1.25) : zoomByFactor(1.25)); }
+    else if (name === 'zoomOut') { inCol ? collage?.zoomByFactor(0.8) : (inSec ? security?.zoomByFactor(0.8) : zoomByFactor(0.8)); }
     else if (name === 'toggleTheme') applyTheme(appState.theme === 'light' ? 'dark' : 'light');
     else if (name === 'openFilesFromHost' && Array.isArray(detail?.files)) {
       if (inCol) collage?.importRawFiles(detail.files, detail?.dropPoint || null);
+      else if (inSec) security?.importRawFiles(detail.files);
       else ingestRawFiles(detail.files);
     }
   });
@@ -2564,9 +2584,10 @@ function bindEvents() {
     window.webkit?.messageHandlers?.traceStudio?.postMessage({ id: 0, action: 'toggleWindowZoom', data: {} });
   });
 
-  // 顶部双工作台切换键帽
+  // 顶部三工作台切换胶囊
   ui.wsBtnTrace.addEventListener('click', () => setWorkspace('trace'));
   ui.wsBtnCollage.addEventListener('click', () => setWorkspace('collage'));
+  ui.wsBtnSecurity?.addEventListener('click', () => setWorkspace('security'));
 
   // 打开文件 / 示例 / 底部文件栏切换与关闭
   ui.btnOpenTop.addEventListener('click', triggerOpenFiles);
@@ -3711,6 +3732,7 @@ function bindEvents() {
       dragDepth++;
       const pt = readDragPoint(e);
       if (appState.workspace === 'collage') collage?.setDropOverlay(true, pt);
+      else if (appState.workspace === 'security') security?.setDropOverlay(true);
       else ui.dropOverlay.classList.remove('hidden');
     }
   });
@@ -3729,6 +3751,7 @@ function bindEvents() {
       lastDragPoint = null;
       ui.dropOverlay.classList.add('hidden');
       collage?.setDropOverlay(false, null);
+      security?.setDropOverlay(false);
     }
   });
   window.addEventListener('drop', async (e) => {
@@ -3740,6 +3763,7 @@ function bindEvents() {
     lastDragPoint = null;
     ui.dropOverlay.classList.add('hidden');
     collage?.setDropOverlay(false, null);
+    security?.setDropOverlay(false);
     await handleDataTransferImport(e.dataTransfer, { dropPoint });
   });
 
@@ -3768,9 +3792,18 @@ function bindEvents() {
       setWorkspace('collage');
       return;
     }
+    if (mod && !e.shiftKey && e.key === '3') {
+      e.preventDefault();
+      setWorkspace('security');
+      return;
+    }
 
     if (appState.workspace === 'collage') {
       collage?.handleKeyDown(e);
+      return;
+    }
+    if (appState.workspace === 'security') {
+      security?.handleKeyDown(e);
       return;
     }
 
@@ -3893,6 +3926,7 @@ function bindEvents() {
 async function handleDataTransferImport(dt, { silentEmpty = false, dropPoint = null } = {}) {
   if (!dt) return false;
   const inCol = appState.workspace === 'collage';
+  const inSec = appState.workspace === 'security';
 
   // 1. 直接文件 / 剪贴板图片流
   const directFiles = [];
@@ -3912,6 +3946,7 @@ async function handleDataTransferImport(dt, { silentEmpty = false, dropPoint = n
   }
   if (directFiles.length > 0) {
     if (inCol) await collage?.importBrowserFiles(directFiles, dropPoint);
+    else if (inSec) security?.importBrowserFiles(directFiles);
     else await ingestBrowserFiles(directFiles);
     return true;
   }
@@ -3968,6 +4003,7 @@ async function handleDataTransferImport(dt, { silentEmpty = false, dropPoint = n
     return false;
   }
   if (inCol) await collage?.importRawFiles(rawItems, dropPoint);
+  else if (inSec) await security?.importRawFiles(rawItems);
   else await ingestRawFiles(rawItems);
   return true;
 }

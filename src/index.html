@@ -46,6 +46,14 @@
             <svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
           </button>
         </div>
+        <div class="title-history only-security">
+          <button id="secToolUndo" class="icon-btn" title="撤销 (⌘Z)" type="button" disabled aria-label="撤销">
+            <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+          </button>
+          <button id="secToolRedo" class="icon-btn" title="重做 (⇧⌘Z)" type="button" disabled aria-label="重做">
+            <svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+          </button>
+        </div>
       </div>
 
       <div class="spacer drag-zone"></div>
@@ -57,6 +65,9 @@
         </button>
         <button id="wsBtnCollage" class="ws-tab" data-ws="collage" role="tab" aria-selected="false" type="button" title="切换到自由拼图工作台 (⌘2)">
           <span class="ws-title">自由拼图</span>
+        </button>
+        <button id="wsBtnSecurity" class="ws-tab" data-ws="security" role="tab" aria-selected="false" type="button" title="切换到防伪制作工作台 (⌘3)">
+          <span class="ws-title">防伪制作</span>
         </button>
       </nav>
 
@@ -81,6 +92,12 @@
         <button id="colBtnTrayToggle" class="pill-btn only-collage pressed" title="展开/收起底部素材托盘 (⌘B)" type="button">
           <span>素材</span>
           <b id="colTrayCountBadge" class="pill-count">0</b>
+        </button>
+
+        <!-- 防伪右侧动作 -->
+        <button id="secBtnImportMaskTop" class="pill-btn only-security" title="导入 Logo 或图形作为防伪掩模 (⌘O)" type="button">
+          <svg class="btn-ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          <span>导图</span>
         </button>
 
         <button id="btnLang" class="icon-btn lang-btn" data-i18n-skip="1" title="Switch to English UI" type="button" aria-label="Switch Language">
@@ -111,6 +128,15 @@
           <span>送去描摹</span>
         </button>
         <button id="colBtnExportTop" class="pill-btn primary export-orange only-collage" title="导出拼图文件 (⌘S / ⇧⌘E)" type="button" disabled>
+          <svg class="btn-ico" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          <span>导出</span>
+        </button>
+
+        <!-- 防伪主 CTA -->
+        <button id="secBtnCopySvg" class="pill-btn secondary only-security" title="复制防伪矢量 SVG (⇧⌘C)" type="button">
+          <span>复制 SVG</span>
+        </button>
+        <button id="secBtnExportTop" class="pill-btn primary export-orange only-security" title="导出防伪矢量文件 (⌘S / ⇧⌘E)" type="button">
           <svg class="btn-ico" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
           <span>导出</span>
         </button>
@@ -191,6 +217,54 @@
         <span id="colZoomVal" class="val">100%</span>
       </div>
       <button id="colBtnZoomFit" class="fit-btn" title="适应画布 (⌘0)" type="button">适应</button>
+    </div>
+
+    <!-- 2C. 防伪制作副工具栏（6 大防伪模式胶囊 + 光学检视 + 精密刻度尺缩放） -->
+    <div class="strip only-security">
+      <div id="secModes" class="view-group seg-inline" role="tablist" aria-label="防伪模式">
+        <button class="vkey pressed" data-sec-mode="relief" type="button" title="波浪底纹错位浮雕（支持文字与 Logo 掩模）"><span>浮雕底纹</span></button>
+        <button class="vkey" data-sec-mode="guilloche" type="button" title="多瓣扭索团花与四边防伪花边"><span>团花花边</span></button>
+        <button class="vkey" data-sec-mode="intaglio" type="button" title="钞票雕刻风格灰度调制线宽"><span>版画雕刻</span></button>
+        <button class="vkey" data-sec-mode="latent" type="button" title="正交栅线 / 错相折光潜影"><span>潜影折光</span></button>
+        <button class="vkey" data-sec-mode="microtext" type="button" title="防伪微缩文字底纹与边框（自动转曲）"><span>微缩文字</span></button>
+        <button class="vkey" data-sec-mode="pantograph" type="button" title="大小网点防复印显字底纹"><span>防复印</span></button>
+      </div>
+
+      <div class="sep"></div>
+
+      <div id="secBgSwatches" class="bg-swatches" aria-label="画板底色">
+        <button class="bg-dot checker" data-bg="checker" title="透明棋盘格" type="button"></button>
+        <button class="bg-dot on" data-bg="white" style="background:#ffffff" title="纯白校色底" type="button"></button>
+        <button class="bg-dot" data-bg="gray" style="background:#e5e7eb" title="中性灰底" type="button"></button>
+        <button class="bg-dot" data-bg="dark" style="background:#1c1d21" title="深炭底" type="button"></button>
+      </div>
+
+      <button id="secBtnTiltPreview" class="chip-toggle hidden" type="button" title="预览高亮隐藏潜影区域（不影响导出颜色）">
+        <svg class="btn-ico" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+        <span>折光检视</span>
+      </button>
+      <button id="secBtnCopySim" class="chip-toggle hidden" type="button" title="模拟 600 DPI 复印机低通滤波后隐藏字显现效果（仅预览）">
+        <svg class="btn-ico" viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="5" rx="1"/><rect x="4" y="8" width="16" height="9" rx="2"/><path d="M7 14h10v7H7z"/></svg>
+        <span>模拟复印</span>
+      </button>
+
+      <div class="sep hide-narrow"></div>
+
+      <div class="telemetry hide-narrow">
+        <div class="metric-chip"><label>曲线</label><b id="secStatPaths">—</b></div>
+        <div class="metric-chip"><label>体积</label><b id="secStatSize">—</b></div>
+        <div class="metric-chip"><label>耗时</label><b id="secStatTime">—</b></div>
+      </div>
+
+      <div id="secZoomTouchbar" class="touchbar vernier-touchbar" title="左右拖动或滚轮精密调节缩放（双击适应画布）">
+        <canvas id="secZoomVernier" class="vernier-canvas" aria-hidden="true"></canvas>
+        <div class="track vernier-legacy-track" aria-hidden="true">
+          <div id="secZoomFill" class="fillbar" style="width:35%"></div>
+          <div id="secZoomThumb" class="thumb" style="left:calc(35% - 6px)"></div>
+        </div>
+        <span id="secZoomVal" class="val">100%</span>
+      </div>
+      <button id="secBtnZoomFit" class="fit-btn" title="适应画布 (⌘0)" type="button">适应</button>
     </div>
 
     <!-- 3A. 描摹悬浮液态玻璃工具胶囊 -->
@@ -584,6 +658,61 @@
         <button id="colTrayNext" class="key sm dock-scroll-btn" title="向右滚动素材" type="button">›</button>
         <div class="dock-actions">
           <button id="colBtnClearBoard" class="key sm dock-btn" type="button" title="清空当前拼图画布">清空画布</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- 3C. 防伪制作悬浮液态玻璃快捷栏 -->
+    <aside class="tools floating-dock only-security" aria-label="防伪工具箱">
+      <button class="tool active-green home-rest" type="button" title="抓手平移画布 · 滚轮精密放大检查微缩与细线">
+        <svg viewBox="0 0 24 24">
+          <path d="M18 11V6a2 2 0 0 0-4 0v4M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8l-1.3-1.3a1.9 1.9 0 0 0-2.7 2.7l4.6 4.7A6 6 0 0 0 11 22h2a6 6 0 0 0 6-6v-5a1.5 1.5 0 0 0-1-1.4z"/>
+        </svg>
+      </button>
+      <div class="tool-div"></div>
+      <button id="secDockImport" class="tool" type="button" title="导入 Logo / 图片作为防伪掩模 (⌘O)">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5L5 20"/></svg>
+      </button>
+      <button id="secDockFromTrace" class="tool" type="button" title="一键引入「图片描摹」当前图片作为防伪图案">
+        <svg viewBox="0 0 24 24"><path d="M4 17V7a2 2 0 0 1 2-2h7l5 5v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M9 13h6M12 10l3 3-3 3"/></svg>
+      </button>
+      <button id="secDockInvert" class="tool" type="button" title="反相掩模（凹凸/阴刻阳刻切换）">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v16a8 8 0 0 0 0-16z" fill="currentColor" stroke="none"/></svg>
+      </button>
+      <div class="tool-div"></div>
+      <button id="secDockReset" class="tool" type="button" title="重置当前防伪模式默认参数">
+        <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+      </button>
+    </aside>
+
+    <!-- 4C. 防伪制作中央画布舞台 -->
+    <main id="securityStage" class="canvas-stage only-security">
+      <div id="secViewport" class="viewport sec-viewport">
+        <div id="secMetaBar" class="art-meta-bar">
+          <span id="secMetaName" class="meta-name">浮雕底纹</span>
+          <span id="secMetaDim" class="meta-dim">85 × 54 mm</span>
+          <span id="secMetaBadge" class="meta-badge">1 图层</span>
+        </div>
+
+        <div id="secTransform" class="artboard-transform">
+          <div id="secBoard" class="artboard sec-board bg-white">
+            <svg id="secSvg" class="sec-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+          </div>
+        </div>
+
+        <div class="key-hud">
+          <span class="hk">滚轮</span><span>缩放检视</span>
+          <span class="dot">·</span>
+          <span class="hk">拖动</span><span>平移画布</span>
+          <span class="dot">·</span>
+          <span class="hk">⌘S</span><span>真矢量 PDF / SVG 进 CDR</span>
+        </div>
+      </div>
+
+      <div id="secDropOverlay" class="drop-overlay hidden">
+        <div class="drop-ring">
+          <strong>松手导入为防伪图案掩模</strong>
+          <span>支持 Logo / 文字图 / PNG / JPG / SVG</span>
         </div>
       </div>
     </main>
@@ -1327,6 +1456,396 @@
       </div>
     </aside>
 
+    <!-- 5C. 防伪制作右侧检查器 -->
+    <aside class="inspector only-security">
+      <div id="secSegTabs" class="seg seg-2" role="tablist">
+        <div id="secSegPill" class="pill"></div>
+        <button class="seg-tab on" data-sec-tab="design" type="button">防伪设计</button>
+        <button class="seg-tab" data-sec-tab="export" type="button">CDR 导出</button>
+      </div>
+
+      <div id="secPaneDesign" class="pane">
+        <!-- 1. 快速防伪预设 -->
+        <section class="card">
+          <div class="card-h">
+            <b>经典防伪预设</b>
+            <span class="meta">6 种工艺</span>
+          </div>
+          <div class="card-b">
+            <div id="secPresetGrid" class="sec-preset-grid"></div>
+          </div>
+        </section>
+
+        <!-- 2. 文字与图形掩模 -->
+        <section id="secCardContent" class="card">
+          <div class="card-h">
+            <b>防伪文字 / 图形</b>
+            <div id="secGrpMaskSource" class="kgroup c3 sec-mini-group">
+              <button class="key sm kbtn on" data-val="text" type="button">文字</button>
+              <button class="key sm kbtn" data-val="image" type="button">Logo图</button>
+              <button class="key sm kbtn" data-val="both" type="button">图文</button>
+            </div>
+          </div>
+          <div class="card-b">
+            <div id="secTextFieldsWrap" class="sec-stack">
+              <div class="sec-input-row">
+                <label for="secInpMainText">主文字</label>
+                <input id="secInpMainText" class="sec-text-inp" type="text" value="花雨石" placeholder="输入防伪品牌名或文字…" maxlength="24" />
+              </div>
+              <div class="sec-input-row">
+                <label for="secInpSubText">副文字</label>
+                <input id="secInpSubText" class="sec-text-inp" type="text" value="HUAYUSHI" placeholder="可选英文 / 编号（留空则单行）" maxlength="32" />
+              </div>
+              <div id="secGrpFont" class="kgroup c4">
+                <button class="key sm kbtn on" data-val="serif" type="button">宋体</button>
+                <button class="key sm kbtn" data-val="sans" type="button">黑体</button>
+                <button class="key sm kbtn" data-val="kaiti" type="button">楷书</button>
+                <button class="key sm kbtn" data-val="mono" type="button">等宽</button>
+              </div>
+              <div class="slider-block">
+                <div class="slider-top">
+                  <b>字号占比</b>
+                  <span id="secValTextScale" class="val-plain">96%</span>
+                </div>
+                <input id="secInpTextScale" class="ts-range" type="range" min="45" max="135" step="2" value="96" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-top">
+                  <b>字距微调</b>
+                  <span id="secValTracking" class="val-plain">4%</span>
+                </div>
+                <input id="secInpTracking" class="ts-range" type="range" min="-4" max="26" step="1" value="4" />
+              </div>
+            </div>
+
+            <div id="secImgFieldsWrap" class="sec-stack hidden">
+              <div class="sec-mask-box">
+                <img id="secMaskThumb" class="sec-mask-thumb hidden" alt="掩模图" />
+                <span id="secMaskName" class="sec-mask-name">未导入 Logo / 图像</span>
+                <button id="secBtnClearMask" class="key sm hidden" type="button">清除</button>
+              </div>
+              <div class="kgroup c2">
+                <button id="secBtnPickMask" class="key sm" type="button">导入图片 / Logo</button>
+                <button id="secBtnUseTraceMask" class="key sm" type="button">引入描摹当前图</button>
+              </div>
+              <div class="slider-block">
+                <div class="slider-top">
+                  <b>掩模阈值</b>
+                  <span id="secValMaskThresh" class="val-plain">145</span>
+                </div>
+                <input id="secInpMaskThresh" class="ts-range" type="range" min="30" max="235" step="2" value="145" />
+              </div>
+            </div>
+
+            <div class="inline-row compact-row">
+              <span>反相掩模（阴刻 / 阳刻）</span>
+              <button id="secTogInvertMask" class="toggle off" type="button" role="switch" aria-checked="false"></button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. 模式专属工艺参数 -->
+        <section class="card">
+          <div class="card-h">
+            <b id="secModeParamTitle">浮雕底纹参数</b>
+            <span id="secModeParamBadge" class="meta">Relief Wave</span>
+          </div>
+          <div class="card-b">
+            <!-- 3.1 浮雕底纹 -->
+            <div id="secParamsRelief" class="sec-stack">
+              <div class="sub-lbl">底纹线型</div>
+              <div id="secGrpReliefWave" class="kgroup c5 sec-compact-kgroup">
+                <button class="key sm kbtn on" data-val="flow" type="button">流波</button>
+                <button class="key sm kbtn" data-val="twist" type="button">扭波</button>
+                <button class="key sm kbtn" data-val="sine" type="button">正弦</button>
+                <button class="key sm kbtn" data-val="rings" type="button">同心</button>
+                <button class="key sm kbtn" data-val="mesh" type="button">菱网</button>
+              </div>
+              <div class="sub-lbl">浮雕方式</div>
+              <div id="secGrpReliefDir" class="kgroup c3">
+                <button class="key sm kbtn on" data-val="down" type="button">顶光浮雕</button>
+                <button class="key sm kbtn" data-val="up" type="button">底光浮雕</button>
+                <button class="key sm kbtn" data-val="phase" type="button">错相折光</button>
+              </div>
+              <div class="slider-block">
+                <div class="slider-top"><b>浮雕错位高度</b><span id="secValReliefShift" class="val-plain">0.58 mm</span></div>
+                <input id="secInpReliefShift" class="ts-range" type="range" min="0.20" max="3.0" step="0.02" value="0.58" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-top"><b>波浪振幅</b><span id="secValWaveAmp" class="val-plain">3.9 mm</span></div>
+                <input id="secInpWaveAmp" class="ts-range" type="range" min="0" max="9" step="0.1" value="3.9" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-top"><b>波浪频率</b><span id="secValWaveFreq" class="val-plain">2.7×</span></div>
+                <input id="secInpWaveFreq" class="ts-range" type="range" min="0.5" max="6" step="0.1" value="2.7" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-top"><b>边缘斜坡平滑</b><span id="secValEdgeBevel" class="val-plain">锐利台阶</span></div>
+                <input id="secInpEdgeBevel" class="ts-range" type="range" min="0" max="100" step="2" value="0" />
+              </div>
+              <div class="inline-row compact-row">
+                <div class="lbl-col">
+                  <span>大落差遮挡消隐</span>
+                  <span class="sub">错位大于 1 倍线距时开启，避免跨行交叉</span>
+                </div>
+                <button id="secTogReliefHlr" class="toggle off" type="button" role="switch" aria-checked="false"></button>
+              </div>
+            </div>
+
+            <!-- 3.2 团花花边 -->
+            <div id="secParamsGuilloche" class="sec-stack hidden">
+              <div class="sub-lbl">构图形式</div>
+              <div id="secGrpGuillocheStyle" class="kgroup c3">
+                <button class="key sm kbtn on" data-val="certificate" type="button">团花+花边</button>
+                <button class="key sm kbtn" data-val="rosette" type="button">中心团花</button>
+                <button class="key sm kbtn" data-val="border" type="button">四边花边</button>
+              </div>
+              <div class="slider-block">
+                <div class="slider-top"><b>花瓣对称数</b><span id="secValPetals" class="val-plain">16 瓣</span></div>
+                <input id="secInpPetals" class="ts-range" type="range" min="6" max="36" step="2" value="16" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-top"><b>交织股数</b><span id="secValStrands" class="val-plain">14 股</span></div>
+                <input id="secInpStrands" class="ts-range" type="range" min="4" max="28" step="1" value="14" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-top"><b>花边带宽</b><span id="secValBorderW" class="val-plain">5.5 mm</span></div>
+                <input id="secInpBorderW" class="ts-range" type="range" min="2.5" max="12" step="0.5" value="5.5" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-top"><b>扭转张力</b><span id="secValTwist" class="val-plain">1.0</span></div>
+                <input id="secInpTwist" class="ts-range" type="range" min="0" max="2.4" step="0.1" value="1.0" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-top"><b>花边波节数</b><span id="secValGuillocheFreq" class="val-plain">22 节</span></div>
+                <input id="secInpGuillocheFreq" class="ts-range" type="range" min="8" max="48" step="2" value="22" />
+              </div>
+            </div>
+
+            <!-- 3.3 版画雕刻 -->
+            <div id="secParamsIntaglio" class="sec-stack hidden">
+              <div class="sub-lbl">雕刻线族</div>
+              <div id="secGrpIntaglioStyle" class="kgroup c5 sec-compact-kgroup">
+                <button class="key sm kbtn on" data-val="wave" type="button">波浪</button>
+                <button class="key sm kbtn" data-val="horizontal" type="button">水平</button>
+                <button class="key sm kbtn" data-val="crosshatch" type="button">交叉</button>
+                <button class="key sm kbtn" data-val="concentric" type="button">同心</button>
+                <button class="key sm kbtn" data-val="spiral" type="button">螺旋</button>
+              </div>
+              <div class="slider-block">
+                <div class="slider-top"><b>亮部最细线宽</b><span id="secValIntMin" class="val-plain">0.08 mm</span></div>
+                <input id="secInpIntMin" class="ts-range" type="range" min="0" max="0.4" step="0.02" value="0.08" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-top"><b>暗部最粗线宽</b><span id="secValIntMax" class="val-plain">0.72 mm</span></div>
+                <input id="secInpIntMax" class="ts-range" type="range" min="0.2" max="1.6" step="0.04" value="0.72" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-top"><b>灰度反差伽马</b><span id="secValIntGamma" class="val-plain">1.10</span></div>
+                <input id="secInpIntGamma" class="ts-range" type="range" min="0.5" max="2.4" step="0.05" value="1.1" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-top"><b>波浪起伏幅度</b><span id="secValIntWaveAmp" class="val-plain">1.6 mm</span></div>
+                <input id="secInpIntWaveAmp" class="ts-range" type="range" min="0" max="5" step="0.2" value="1.6" />
+              </div>
+            </div>
+
+            <!-- 3.4 潜影折光 -->
+            <div id="secParamsLatent" class="sec-stack hidden">
+              <div class="sub-lbl">潜影栅线角度</div>
+              <div id="secGrpLatentStyle" class="kgroup c3">
+                <button class="key sm kbtn on" data-val="diag45" type="button">45° / 135°</button>
+                <button class="key sm kbtn" data-val="ortho0" type="button">0° / 90°</button>
+                <button class="key sm kbtn" data-val="phase180" type="button">半周期错相</button>
+              </div>
+              <p class="sec-tip">背景与隐藏文字采用完全相同的线距与极细线宽，平视均匀隐蔽，侧光折光或光栅片下清晰显影。点上方「折光检视」可高亮核对位置。</p>
+            </div>
+
+            <!-- 3.5 微缩文字 -->
+            <div id="secParamsMicrotext" class="sec-stack hidden">
+              <div class="sec-input-row">
+                <label for="secInpMicroText">微缩内容</label>
+                <input id="secInpMicroText" class="sec-text-inp" type="text" value="正品防伪 · AUTHENTIC · " placeholder="循环排布的防伪微缩文字…" maxlength="60" />
+              </div>
+              <div class="sub-lbl">排布方式</div>
+              <div id="secGrpMicroLayout" class="kgroup c4">
+                <button class="key sm kbtn on" data-val="waves" type="button">满版波浪</button>
+                <button class="key sm kbtn" data-val="border" type="button">微缩边框</button>
+                <button class="key sm kbtn" data-val="rings" type="button">同心圆环</button>
+                <button class="key sm kbtn" data-val="relief" type="button">浮雕微缩</button>
+              </div>
+              <div class="slider-block">
+                <div class="slider-top"><b>微缩字高</b><span id="secValMicroH" class="val-plain">1.05 mm</span></div>
+                <input id="secInpMicroH" class="ts-range" type="range" min="0.45" max="2.4" step="0.05" value="1.05" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-top"><b>行间距</b><span id="secValMicroGap" class="val-plain">2.35 mm</span></div>
+                <input id="secInpMicroGap" class="ts-range" type="range" min="1.1" max="6.0" step="0.05" value="2.35" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-top"><b>波浪起伏</b><span id="secValMicroAmp" class="val-plain">1.8 mm</span></div>
+                <input id="secInpMicroAmp" class="ts-range" type="range" min="0" max="5.0" step="0.1" value="1.8" />
+              </div>
+              <div class="inline-row compact-row">
+                <div class="lbl-col">
+                  <span>自动转曲矢量路径</span>
+                  <span class="sub">开启后导入 CorelDRAW 绝不缺字库</span>
+                </div>
+                <button id="secTogMicroOutline" class="toggle" type="button" role="switch" aria-checked="true"></button>
+              </div>
+            </div>
+
+            <!-- 3.6 防复印底纹 -->
+            <div id="secParamsPantograph" class="sec-stack hidden">
+              <div class="slider-block">
+                <div class="slider-top"><b>基准墨量密度</b><span id="secValPantoDensity" class="val-plain">22%</span></div>
+                <input id="secInpPantoDensity" class="ts-range" type="range" min="10" max="40" step="1" value="22" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-top"><b>隐藏字大点间距</b><span id="secValPantoFgPitch" class="val-plain">1.05 mm</span></div>
+                <input id="secInpPantoFgPitch" class="ts-range" type="range" min="0.65" max="1.8" step="0.05" value="1.05" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-top"><b>背景微点间距</b><span id="secValPantoBgPitch" class="val-plain">0.48 mm</span></div>
+                <input id="secInpPantoBgPitch" class="ts-range" type="range" min="0.32" max="0.85" step="0.02" value="0.48" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-top"><b>隐藏度平衡微调</b><span id="secValPantoBalance" class="val-plain">0%</span></div>
+                <input id="secInpPantoBalance" class="ts-range" type="range" min="-20" max="20" step="1" value="0" />
+              </div>
+              <div class="inline-row compact-row">
+                <div class="lbl-col">
+                  <span>叠加肉眼混淆波纹</span>
+                  <span class="sub">点上方「模拟复印」验证复印显字效果</span>
+                </div>
+                <button id="secTogPantoCamo" class="toggle" type="button" role="switch" aria-checked="true"></button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. 墨色、线宽与物理尺寸 -->
+        <section class="card">
+          <div class="card-h">
+            <b>线宽 · 墨色 · 物理尺寸</b>
+            <span class="meta">mm 印前精度</span>
+          </div>
+          <div class="card-b">
+            <div id="secRowLineGap" class="slider-block">
+              <div class="slider-top"><b>底纹线距</b><span id="secValLineGap" class="val-plain">0.68 mm</span></div>
+              <input id="secInpLineGap" class="ts-range" type="range" min="0.30" max="2.40" step="0.02" value="0.68" />
+            </div>
+            <div id="secRowStrokeW" class="slider-block">
+              <div class="slider-top"><b>线条粗细</b><span id="secValStrokeW" class="val-plain">0.15 mm</span></div>
+              <input id="secInpStrokeW" class="ts-range" type="range" min="0.05" max="0.45" step="0.01" value="0.15" />
+            </div>
+
+            <div class="sec-ink-row">
+              <label class="sec-ink-chip">
+                <span>主专色</span>
+                <input id="secInkColor" type="color" value="#2c2e33" />
+              </label>
+              <label class="sec-ink-chip">
+                <span>副专色</span>
+                <input id="secAccentColor" type="color" value="#1a4b8c" />
+              </label>
+              <div class="sec-dual-flag">
+                <span>双色套印</span>
+                <button id="secTogDualColor" class="toggle sm off" type="button" role="switch" aria-checked="false"></button>
+              </div>
+            </div>
+
+            <div class="sub-lbl" style="margin-top:4px">物理幅面 (mm)</div>
+            <div id="secGrpSizePreset" class="kgroup c4">
+              <button class="key sm kbtn on" data-val="85x54" type="button">85×54</button>
+              <button class="key sm kbtn" data-val="90x54" type="button">90×54</button>
+              <button class="key sm kbtn" data-val="60x60" type="button">60圆标</button>
+              <button class="key sm kbtn" data-val="120x60" type="button">120×60</button>
+            </div>
+            <div class="sec-dim-inputs">
+              <label>宽<input id="secInpW" type="number" min="15" max="420" step="1" value="85" />mm</label>
+              <label>高<input id="secInpH" type="number" min="15" max="420" step="1" value="54" />mm</label>
+            </div>
+            <div id="secGrpClipShape" class="kgroup c4">
+              <button class="key sm kbtn on" data-val="rounded" type="button">圆角框</button>
+              <button class="key sm kbtn" data-val="rect" type="button">直角框</button>
+              <button class="key sm kbtn" data-val="ellipse" type="button">椭圆</button>
+              <button class="key sm kbtn" data-val="circle" type="button">正圆</button>
+            </div>
+            <div id="secRowRadius" class="slider-block">
+              <div class="slider-top"><b>外框圆角半径</b><span id="secValRadius" class="val-plain">6.5 mm</span></div>
+              <input id="secInpRadius" class="ts-range" type="range" min="0" max="24" step="0.5" value="6.5" />
+            </div>
+            <div class="inline-row compact-row">
+              <span>显示外框裁切细线</span>
+              <button id="secTogFrame" class="toggle off" type="button" role="switch" aria-checked="false"></button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- 导出子面板 -->
+      <div id="secPaneExport" class="pane hidden">
+        <section class="card">
+          <div class="card-h">
+            <b>CDR / 印前输出格式</b>
+            <span id="secExportEstSize" class="meta">—</span>
+          </div>
+          <div class="card-b">
+            <div id="secGrpExportFmt" class="kgroup c3">
+              <button class="key sm kbtn on" data-val="pdf" type="button">真矢量 PDF</button>
+              <button class="key sm kbtn" data-val="svg" type="button">矢量 SVG</button>
+              <button class="key sm kbtn" data-val="png" type="button">高清 PNG</button>
+            </div>
+            <p id="secExportDesc" class="fmt-desc">1:1 物理毫米真矢量 PDF（原生细线描边 + 闭合曲线），直接拖入 CorelDRAW / AI 即可改线宽、套专色或出菲林。</p>
+
+            <div id="secRowCompound" class="inline-row compact-row hidden">
+              <div class="lbl-col">
+                <span>按图层合并为复合曲线</span>
+                <span class="sub">导入 CDR 点一下即选中整层底纹</span>
+              </div>
+              <button id="secTogCompound" class="toggle" type="button" role="switch" aria-checked="true"></button>
+            </div>
+
+            <div id="secRowPngDpi" class="sec-stack hidden">
+              <div class="sub-lbl">印刷分辨率 (DPI)</div>
+              <div id="secGrpPngDpi" class="kgroup c3">
+                <button class="key sm kbtn" data-val="300" type="button">300 DPI</button>
+                <button class="key sm kbtn on" data-val="600" type="button">600 DPI</button>
+                <button class="key sm kbtn" data-val="1200" type="button">1200 DPI</button>
+              </div>
+            </div>
+
+            <div class="inline-row compact-row">
+              <span>导出包含纯白底板</span>
+              <button id="secTogIncludeBg" class="toggle off" type="button" role="switch" aria-checked="false"></button>
+            </div>
+
+            <div class="sec-export-actions">
+              <button id="secBtnExportBottom" class="key green primary-cta" type="button">导出真矢量 PDF</button>
+              <button id="secBtnCopyBottom" class="key sm" type="button">一键复制 SVG</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-h">
+            <b>印前规格核验</b>
+            <span id="secSpecCheckPill" class="sec-check-pill">✓ 满足印前最细线标准</span>
+          </div>
+          <div class="card-b">
+            <div class="sec-spec-list">
+              <div class="sec-spec-row"><span>物理幅面</span><b id="secSpecDim" class="mono">85 × 54 mm</b></div>
+              <div class="sec-spec-row"><span>矢量规模</span><b id="secSpecCurves" class="mono">1 图层 · 0 曲线</b></div>
+              <div class="sec-spec-row"><span>最细线条</span><b id="secSpecMinStroke" class="mono">0.13 mm</b></div>
+              <div class="sec-spec-row"><span>外框裁切</span><b>数学精确修剪 · 零 clipPath</b></div>
+              <div class="sec-spec-row"><span>CDR 兼容</span><b>按专色分层 · 微缩字已转曲</b></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </aside>
+
     <!-- 6. 极简底部状态栏 -->
     <footer class="status">
       <span id="statusDoc" class="mono only-trace">未载入图片</span>
@@ -1337,6 +1856,10 @@
       <span class="dot-sep only-collage">·</span>
       <span id="colStatusHint" class="only-collage">0 / 2 格 · 拖入目标格或 ⌘V 粘贴</span>
 
+      <span id="secStatusInfo" class="mono only-security">85 × 54 mm · 浮雕底纹</span>
+      <span class="dot-sep only-security">·</span>
+      <span id="secStatusHint" class="only-security">纯矢量防伪曲线 · 导入 CDR 可直接改线宽与专色</span>
+
       <div class="spacer"></div>
       <span id="statusEngine" class="mono only-trace">VTRACER 1.0</span>
       <span id="statusCompat" class="compat only-trace">真矢量 PDF</span>
@@ -1344,6 +1867,9 @@
 
       <span class="compat only-collage" id="colStatusFmt">网格拼图 · JPG</span>
       <span id="colStatusZoom" class="mono only-collage">100%</span>
+
+      <span class="compat only-security" id="secStatusFmt">浮雕底纹 · 真矢量 PDF</span>
+      <span id="secStatusZoom" class="mono only-security">100%</span>
     </footer>
   </div>
 
@@ -1360,6 +1886,7 @@
   <!-- 浏览器端文件选择器 -->
   <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/tiff,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.ico,.tga" multiple hidden />
   <input id="colFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/tiff,image/svg+xml,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.svg" multiple hidden />
+  <input id="secFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/svg+xml,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg" hidden />
 
   <script type="module" src="./app.js"></script>
 </body>

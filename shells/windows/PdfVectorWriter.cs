@@ -16,7 +16,7 @@ internal static class PdfVectorWriter
     private static readonly string AppVersion =
         typeof(PdfVectorWriter).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0]
         ?? typeof(PdfVectorWriter).Assembly.GetName().Version?.ToString(3)
-        ?? "1.1.0";
+        ?? "1.5.0";
 
     public static void Write(string filePath, double widthPt, double heightPt, double vbW, double vbH, JsonElement pathsEl, string title)
     {
@@ -36,12 +36,19 @@ internal static class PdfVectorWriter
         {
             foreach (var item in pathsEl.EnumerateArray())
             {
-                if (!item.TryGetProperty("fill", out var fillEl) || fillEl.ValueKind != JsonValueKind.String)
-                    continue;
                 if (!item.TryGetProperty("segs", out var segsEl) || segsEl.ValueKind != JsonValueKind.Array)
                     continue;
 
-                var (r, g, b) = ParseHex(fillEl.GetString() ?? "#000000");
+                string fillRaw = item.TryGetProperty("fill", out var fillEl) && fillEl.ValueKind == JsonValueKind.String
+                    ? (fillEl.GetString() ?? "").Trim()
+                    : "";
+                string strokeRaw = item.TryGetProperty("stroke", out var strokeEl) && strokeEl.ValueKind == JsonValueKind.String
+                    ? (strokeEl.GetString() ?? "").Trim()
+                    : "";
+                bool hasFill = fillRaw.Length > 0 && !string.Equals(fillRaw, "none", StringComparison.OrdinalIgnoreCase);
+                bool hasStroke = strokeRaw.Length > 0 && !string.Equals(strokeRaw, "none", StringComparison.OrdinalIgnoreCase);
+                if (!hasFill && !hasStroke) continue;
+
                 bool hasMove = false;
                 bool hasDraw = false;
                 var pathBuf = new StringBuilder(512);
@@ -87,12 +94,29 @@ internal static class PdfVectorWriter
                 }
 
                 if (!hasDraw) continue;
-                bool evenOdd = item.TryGetProperty("fillRule", out var frEl) &&
-                               string.Equals(frEl.GetString(), "evenodd", StringComparison.OrdinalIgnoreCase);
 
-                sb.AppendFormat(Inv, "{0:0.####} {1:0.####} {2:0.####} rg\n", r, g, b);
-                sb.Append(pathBuf);
-                sb.Append(evenOdd ? "f*\n" : "f\n");
+                if (hasFill)
+                {
+                    var (r, g, b) = ParseHex(fillRaw);
+                    bool evenOdd = item.TryGetProperty("fillRule", out var frEl) &&
+                                   string.Equals(frEl.GetString(), "evenodd", StringComparison.OrdinalIgnoreCase);
+                    sb.AppendFormat(Inv, "{0:0.####} {1:0.####} {2:0.####} rg\n", r, g, b);
+                    sb.Append(pathBuf);
+                    sb.Append(evenOdd ? "f*\n" : "f\n");
+                }
+                if (hasStroke)
+                {
+                    var (sr, sg, sbCol) = ParseHex(strokeRaw);
+                    double sw = TryNum(item, "strokeWidth", out double parsedSw) && parsedSw > 0 ? parsedSw : 0.15;
+                    string capStr = item.TryGetProperty("lineCap", out var capEl) && capEl.ValueKind == JsonValueKind.String ? (capEl.GetString() ?? "round") : "round";
+                    string joinStr = item.TryGetProperty("lineJoin", out var joinEl) && joinEl.ValueKind == JsonValueKind.String ? (joinEl.GetString() ?? "round") : "round";
+                    int cap = string.Equals(capStr, "butt", StringComparison.OrdinalIgnoreCase) ? 0 : (string.Equals(capStr, "square", StringComparison.OrdinalIgnoreCase) ? 2 : 1);
+                    int join = string.Equals(joinStr, "miter", StringComparison.OrdinalIgnoreCase) ? 0 : (string.Equals(joinStr, "bevel", StringComparison.OrdinalIgnoreCase) ? 2 : 1);
+                    sb.AppendFormat(Inv, "{0:0.####} {1:0.####} {2:0.####} RG\n", sr, sg, sbCol);
+                    sb.AppendFormat(Inv, "{0:0.####} w {1} J {2} j\n", sw, cap, join);
+                    sb.Append(pathBuf);
+                    sb.Append("S\n");
+                }
             }
         }
         sb.Append("Q\n");

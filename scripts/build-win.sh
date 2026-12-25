@@ -17,9 +17,9 @@ WV2_VERSION="1.0.4370.26"
 VERSION="$(python3 -c "import json; print(json.load(open('$REPO_DIR/version.json'))['version'])")"
 BUILD_NO="$(python3 -c "import json; print(json.load(open('$REPO_DIR/version.json'))['build'])")"
 APP_FOLDER_NAME="描摹工作台 TraceStudio2"
-OUT_ROOT="$PROJECT_HOME/发布/v$VERSION/Windows"
+OUT_ROOT="${OUT_DIR_OVERRIDE:-$PROJECT_HOME/发布/v$VERSION/Windows}"
 APP_OUT="$OUT_ROOT/$APP_FOLDER_NAME"
-ZIP_OUT="$OUT_ROOT/TraceStudio2-v${VERSION}-win-x64.zip"
+ZIP_OUT="$OUT_ROOT/${ZIP_NAME_OVERRIDE:-TraceStudio2-v${VERSION}-win-x64.zip}"
 BUILD_TMP="$REPO_DIR/.winbuild"
 STAGE_OUT="$BUILD_TMP/stage/$APP_FOLDER_NAME"
 
@@ -92,7 +92,7 @@ text = f"""描摹工作台 TraceStudio2 v{ver} · Windows 64位便携免安装�
    如需桌面图标，请右键 TraceStudio2.exe →「发送到 → 桌面快捷方式」。
 
 3. 常用快捷键：
-   - Ctrl+1 / Ctrl+2：切换「描摹工作台」与「自由拼图工作台」
+   - Ctrl+1 / Ctrl+2 / Ctrl+3：切换「图片描摹」「自由拼图」「防伪制作」三大工作台
    - Ctrl+O：打开图片   |   Ctrl+V：直接粘贴微信/QQ/浏览器图片
    - Ctrl+S：导出文件   |   Ctrl+Z / Ctrl+Y：上一步 / 下一步
    - F5：重新描摹       |   W：开关移除背景   |   1~6：切换视图（默认 2 并排）

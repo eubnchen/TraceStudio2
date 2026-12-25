@@ -1470,6 +1470,7 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         let viewMenu = NSMenu(title: "视图")
         viewMenu.addItem(withTitle: "描摹工作台", action: #selector(menuSwitchTrace), keyEquivalent: "1")
         viewMenu.addItem(withTitle: "自由拼图工作台", action: #selector(menuSwitchCollage), keyEquivalent: "2")
+        viewMenu.addItem(withTitle: "防伪制作工作台", action: #selector(menuSwitchSecurity), keyEquivalent: "3")
         viewMenu.addItem(.separator())
         let vSplit = viewMenu.addItem(withTitle: "1 卷帘对比", action: #selector(menuSetView(_:)), keyEquivalent: "")
         vSplit.representedObject = "split"
@@ -1537,6 +1538,7 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
     @objc private func menuToggleBg() { emitEvent("toggleBg") }
     @objc private func menuSwitchTrace() { emitEvent("switchWorkspace", detail: ["workspace": "trace"]) }
     @objc private func menuSwitchCollage() { emitEvent("switchWorkspace", detail: ["workspace": "collage"]) }
+    @objc private func menuSwitchSecurity() { emitEvent("switchWorkspace", detail: ["workspace": "security"]) }
     @objc private func menuZoomFit() { emitEvent("zoomFit") }
     @objc private func menuZoomIn() { emitEvent("zoomIn") }
     @objc private func menuZoomOut() { emitEvent("zoomOut") }
@@ -1868,10 +1870,13 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         ctx.scaleBy(x: safeW / safeVbW, y: -safeH / safeVbH)
 
         for item in paths {
-            guard let fillHex = item["fill"] as? String,
-                  let segs = item["segs"] as? [[String: Any]],
-                  !segs.isEmpty
-            else { continue }
+            guard let segs = item["segs"] as? [[String: Any]], !segs.isEmpty else { continue }
+            let fillRaw = (item["fill"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let strokeRaw = (item["stroke"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let hasFill = !fillRaw.isEmpty && fillRaw.lowercased() != "none"
+            let hasStroke = !strokeRaw.isEmpty && strokeRaw.lowercased() != "none"
+            guard hasFill || hasStroke else { continue }
+
             let cgPath = CGMutablePath()
             var hasCurrent = false
             var hasDraw = false
@@ -1906,12 +1911,29 @@ final class TraceStudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
                 }
             }
             guard hasDraw && !cgPath.isEmpty else { continue }
-            let (r, g, b) = parseHexRGB(fillHex)
-            if let col = CGColor(colorSpace: srgb, components: [r, g, b, 1.0]) {
-                ctx.setFillColor(col)
-                ctx.addPath(cgPath)
-                let evenOdd = ((item["fillRule"] as? String)?.lowercased() == "evenodd")
-                ctx.fillPath(using: evenOdd ? .evenOdd : .winding)
+
+            if hasFill {
+                let (r, g, b) = parseHexRGB(fillRaw)
+                if let col = CGColor(colorSpace: srgb, components: [r, g, b, 1.0]) {
+                    ctx.setFillColor(col)
+                    ctx.addPath(cgPath)
+                    let evenOdd = ((item["fillRule"] as? String)?.lowercased() == "evenodd")
+                    ctx.fillPath(using: evenOdd ? .evenOdd : .winding)
+                }
+            }
+            if hasStroke {
+                let (r, g, b) = parseHexRGB(strokeRaw)
+                let sw = finiteCoord(item, "strokeWidth") ?? 0.15
+                if sw > 0, let col = CGColor(colorSpace: srgb, components: [r, g, b, 1.0]) {
+                    ctx.setStrokeColor(col)
+                    ctx.setLineWidth(sw)
+                    let capStr = (item["lineCap"] as? String)?.lowercased() ?? "round"
+                    ctx.setLineCap(capStr == "butt" ? .butt : (capStr == "square" ? .square : .round))
+                    let joinStr = (item["lineJoin"] as? String)?.lowercased() ?? "round"
+                    ctx.setLineJoin(joinStr == "miter" ? .miter : (joinStr == "bevel" ? .bevel : .round))
+                    ctx.addPath(cgPath)
+                    ctx.strokePath()
+                }
             }
         }
         ctx.restoreGState()
