@@ -3,8 +3,11 @@ import { bridge } from './bridge.js';
 import { attachVernierZoom } from './liquid-glass.js';
 import {
   SECURITY_MODES,
+  SECURITY_FONTS,
   SECURITY_PRESETS,
   defaultSecurityConfig,
+  normalizeTextLines,
+  resolveFontMeta,
   generateSecurityModel,
   buildSecuritySvg,
   buildSecurityPdfPayload,
@@ -29,10 +32,15 @@ function formatBytes(n) {
 }
 
 export function createSecurityWorkbench({ getActiveTraceDoc, showToast }) {
+  if (bridge.isWindows()) {
+    document.documentElement.classList.add('is-win');
+  }
+
   const state = {
     active: false,
     tab: 'design', // 'design' | 'export'
-    activePresetId: 'huayushi-relief',
+    activePresetId: 'flow-relief',
+    activeLineIdx: 0,
     cfg: defaultSecurityConfig(),
     model: null,
     maskImg: null,
@@ -103,6 +111,7 @@ export function createSecurityWorkbench({ getActiveTraceDoc, showToast }) {
     inpH: $('secInpH'),
     grpClipShape: $('secGrpClipShape'),
     rowRadius: $('secRowRadius'),
+    radiusLabel: $('secRadiusLabel'),
     inpRadius: $('secInpRadius'),
     valRadius: $('secValRadius'),
     togFrame: $('secTogFrame'),
@@ -111,9 +120,13 @@ export function createSecurityWorkbench({ getActiveTraceDoc, showToast }) {
     cardContent: $('secCardContent'),
     grpMaskSource: $('secGrpMaskSource'),
     textFieldsWrap: $('secTextFieldsWrap'),
-    inpMainText: $('secInpMainText'),
-    inpSubText: $('secInpSubText'),
+    btnAddLine: $('secBtnAddLine'),
+    textLinesList: $('secTextLinesList'),
+    activeLineLabel: $('secActiveLineLabel'),
+    activeFontName: $('secActiveFontName'),
     grpFont: $('secGrpFont'),
+    inpLineSize: $('secInpLineSize'),
+    valLineSize: $('secValLineSize'),
     inpTextScale: $('secInpTextScale'),
     valTextScale: $('secValTextScale'),
     inpTracking: $('secInpTracking'),
@@ -517,13 +530,90 @@ export function createSecurityWorkbench({ getActiveTraceDoc, showToast }) {
     });
   }
 
+  function ensureTextLines() {
+    state.cfg.textLines = normalizeTextLines(state.cfg);
+    if (state.activeLineIdx >= state.cfg.textLines.length) {
+      state.activeLineIdx = Math.max(0, state.cfg.textLines.length - 1);
+    }
+    state.cfg.mainText = state.cfg.textLines[0]?.text || '';
+    state.cfg.subText = state.cfg.textLines[1]?.text || '';
+    return state.cfg.textLines;
+  }
+
+  function syncActiveLineControls() {
+    const lines = ensureTextLines();
+    const idx = Math.max(0, Math.min(state.activeLineIdx, lines.length - 1));
+    state.activeLineIdx = idx;
+    const line = lines[idx];
+    const fontMeta = resolveFontMeta(line.font);
+
+    if (el.activeLineLabel) el.activeLineLabel.textContent = `第 ${idx + 1} 行字体`;
+    if (el.activeFontName) el.activeFontName.textContent = fontMeta.name;
+    setGroupActive(el.grpFont, fontMeta.id);
+
+    if (el.inpLineSize) {
+      el.inpLineSize.value = String(line.size);
+      syncRangeVisual(el.inpLineSize);
+    }
+    if (el.valLineSize) el.valLineSize.textContent = `${line.size}%`;
+
+    const rows = el.textLinesList?.querySelectorAll('.sec-line-item') || [];
+    rows.forEach((row, i) => {
+      row.classList.toggle('active', i === idx);
+      const tag = row.querySelector('.sec-line-font-tag');
+      if (tag && lines[i]) tag.textContent = resolveFontMeta(lines[i].font).name;
+    });
+  }
+
+  function renderTextLinesList({ forceRebuild = false } = {}) {
+    if (!el.textLinesList) return;
+    const lines = ensureTextLines();
+    if (el.btnAddLine) el.btnAddLine.disabled = lines.length >= 6;
+
+    const existing = el.textLinesList.querySelectorAll('.sec-line-item');
+    if (!forceRebuild && existing.length === lines.length) {
+      existing.forEach((row, i) => {
+        const inp = row.querySelector('.sec-line-inp');
+        if (inp && document.activeElement !== inp && inp.value !== lines[i].text) {
+          inp.value = lines[i].text;
+        }
+        const del = row.querySelector('.sec-line-del');
+        if (del) del.disabled = lines.length <= 1;
+      });
+      syncActiveLineControls();
+      return;
+    }
+
+    el.textLinesList.innerHTML = lines.map((line, i) => {
+      const activeCls = i === state.activeLineIdx ? ' active' : '';
+      const fontMeta = resolveFontMeta(line.font);
+      const safeVal = (line.text || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+      const dis = lines.length <= 1 ? ' disabled' : '';
+      return `<div class="sec-line-item${activeCls}" data-line-idx="${i}">
+        <span class="sec-line-num">${i + 1}</span>
+        <input class="sec-line-inp" data-line-input="${i}" type="text" value="${safeVal}" placeholder="输入第 ${i + 1} 行文字…" maxlength="36" />
+        <span class="sec-line-font-tag">${fontMeta.name}</span>
+        <button class="sec-line-del" data-line-del="${i}" type="button" title="删除此行"${dis}>×</button>
+      </div>`;
+    }).join('');
+    syncActiveLineControls();
+  }
+
+  function renderFontButtons() {
+    if (!el.grpFont) return;
+    el.grpFont.innerHTML = SECURITY_FONTS.map((f) => {
+      const safeStack = f.stack.replace(/"/g, '&quot;');
+      return `<button class="key sm kbtn" data-val="${f.id}" type="button" style="font-family:${safeStack}" title="${f.name} (${f.en})">${f.name}</button>`;
+    }).join('');
+  }
+
   function syncControls() {
     const c = state.cfg;
     const modeInfo = SECURITY_MODES.find((m) => m.id === c.mode) || SECURITY_MODES[0];
 
-    // 预设卡片激活态同步
+    // 预设图标卡激活态同步
     for (const btn of el.presetGrid?.querySelectorAll('[data-sec-preset]') || []) {
-      btn.classList.toggle('on', btn.dataset.secPreset === state.activePresetId);
+      btn.classList.toggle('picked', btn.dataset.secPreset === state.activePresetId);
     }
 
     // 副栏 6 模式分段按钮
@@ -544,7 +634,11 @@ export function createSecurityWorkbench({ getActiveTraceDoc, showToast }) {
     const szKey = `${c.widthMm}x${c.heightMm}`;
     setGroupActive(el.grpSizePreset, szKey);
     setGroupActive(el.grpClipShape, c.clipShape);
-    el.rowRadius?.classList.toggle('hidden', c.clipShape !== 'rounded');
+    const showCornerCtrl = c.clipShape === 'rounded' || c.clipShape === 'chamfer';
+    el.rowRadius?.classList.toggle('hidden', !showCornerCtrl);
+    if (el.radiusLabel) {
+      el.radiusLabel.textContent = c.clipShape === 'chamfer' ? '外框切角大小' : '外框圆角半径';
+    }
     el.inpRadius.value = String(c.clipRadiusMm);
     el.valRadius.textContent = `${c.clipRadiusMm} mm`;
     setToggle(el.togFrame, Boolean(c.showFrame));
@@ -555,9 +649,7 @@ export function createSecurityWorkbench({ getActiveTraceDoc, showToast }) {
     setGroupActive(el.grpMaskSource, c.maskSource);
     el.textFieldsWrap?.classList.toggle('hidden', c.maskSource === 'image');
     el.imgFieldsWrap?.classList.toggle('hidden', c.maskSource === 'text');
-    if (document.activeElement !== el.inpMainText) el.inpMainText.value = c.mainText;
-    if (document.activeElement !== el.inpSubText) el.inpSubText.value = c.subText;
-    setGroupActive(el.grpFont, c.fontFamily);
+    renderTextLinesList();
     el.inpTextScale.value = String(c.textScale);
     el.valTextScale.textContent = `${c.textScale}%`;
     el.inpTracking.value = String(c.letterSpacing);
@@ -739,7 +831,8 @@ export function createSecurityWorkbench({ getActiveTraceDoc, showToast }) {
   // ==================== 导出 & 复制 ====================
   function buildDefaultBaseName() {
     const modeInfo = SECURITY_MODES.find((m) => m.id === state.cfg.mode);
-    const label = (state.cfg.mainText || modeInfo?.name || '防伪底纹').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 18);
+    const firstLine = normalizeTextLines(state.cfg).find((l) => l.text.trim())?.text || '';
+    const label = (firstLine || modeInfo?.name || '防伪底纹').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 18);
     return `${label}_${state.cfg.mode}_${state.cfg.widthMm}x${state.cfg.heightMm}mm`;
   }
 
@@ -804,8 +897,12 @@ export function createSecurityWorkbench({ getActiveTraceDoc, showToast }) {
   function renderPresetCards() {
     if (!el.presetGrid) return;
     el.presetGrid.innerHTML = SECURITY_PRESETS.map((p) => {
-      const active = state.activePresetId === p.id ? ' on' : '';
-      return `<button class="preset-btn sec-preset-card${active}" data-sec-preset="${p.id}" type="button" title="${p.name}"><span>${p.name}</span></button>`;
+      const picked = state.activePresetId === p.id ? ' picked' : '';
+      return `<button class="preset${picked}" data-sec-preset="${p.id}" type="button" title="${p.name}">
+        <div class="thumb"><img src="${p.thumb}" alt="" draggable="false" /></div>
+        <span class="chk">✓</span>
+        <div class="cap">${p.name}</div>
+      </button>`;
     }).join('');
     el.presetGrid.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-sec-preset]');
@@ -814,7 +911,8 @@ export function createSecurityWorkbench({ getActiveTraceDoc, showToast }) {
       if (!preset) return;
       pushHistory();
       state.activePresetId = preset.id;
-      state.cfg = { ...state.cfg, mode: preset.mode, ...preset.patch };
+      state.activeLineIdx = 0;
+      state.cfg = { ...state.cfg, mode: preset.mode, ...cloneCfg(preset.patch) };
       state.tiltPreview = false;
       state.copySim = false;
       syncControls();
@@ -862,6 +960,19 @@ export function createSecurityWorkbench({ getActiveTraceDoc, showToast }) {
       regenerateNow();
     });
   }
+
+  // 动态补偿右侧属性栏滚动条占位宽度（macOS 覆盖滚动条 0px / Windows 经典滚动条 5px），使左右边距严格对称居中
+  function syncInspectorScrollbarComp() {
+    for (const pane of document.querySelectorAll('.inspector .panel-body')) {
+      const sbw = Math.max(0, Math.min(10, pane.offsetWidth - pane.clientWidth));
+      pane.style.setProperty('--sbw', `${sbw}px`);
+    }
+  }
+  const inspRo = new ResizeObserver(() => syncInspectorScrollbarComp());
+  for (const pane of document.querySelectorAll('.inspector .panel-body')) {
+    inspRo.observe(pane);
+  }
+  requestAnimationFrame(syncInspectorScrollbarComp);
 
   function bindEvents() {
     el.undoBtn?.addEventListener('click', undo);
@@ -929,7 +1040,8 @@ export function createSecurityWorkbench({ getActiveTraceDoc, showToast }) {
       const mode = state.cfg.mode;
       const match = SECURITY_PRESETS.find((p) => p.mode === mode);
       pushHistory();
-      state.cfg = { ...defaultSecurityConfig(), mode, ...(match?.patch || {}) };
+      state.activeLineIdx = 0;
+      state.cfg = { ...defaultSecurityConfig(), mode, ...(match?.patch ? cloneCfg(match.patch) : {}) };
       state.tiltPreview = false;
       state.copySim = false;
       syncControls();
@@ -965,17 +1077,93 @@ export function createSecurityWorkbench({ getActiveTraceDoc, showToast }) {
     bindRange(el.inpRadius, (v) => { state.cfg.clipRadiusMm = v; });
     bindToggle(el.togFrame, () => state.cfg.showFrame, (v) => { state.cfg.showFrame = v; });
 
-    // 内容源
+    // 内容源（多行文字 + 逐行点选调字体）
     bindGroup(el.grpMaskSource, (v) => { state.cfg.maskSource = v; });
-    el.inpMainText?.addEventListener('input', () => {
-      state.cfg.mainText = el.inpMainText.value;
+
+    el.btnAddLine?.addEventListener('click', () => {
+      const lines = ensureTextLines();
+      if (lines.length >= 6) {
+        showToast('最多支持 6 行防伪文字');
+        return;
+      }
+      pushHistory();
+      const samples = ['描摹工作台', 'TraceStudio', '正品防伪', 'NO. 2026001', 'AUTHENTIC', 'SECURITY'];
+      const defaultFonts = ['sans', 'en-serif', 'serif', 'mono', 'kaiti', 'en-slab'];
+      const nextIdx = lines.length;
+      lines.push({
+        text: samples[nextIdx] || `LINE ${nextIdx + 1}`,
+        font: defaultFonts[nextIdx] || 'sans',
+        size: nextIdx === 0 ? 100 : 64,
+      });
+      state.activeLineIdx = nextIdx;
+      renderTextLinesList({ forceRebuild: true });
+      regenerateNow();
+      const newInp = el.textLinesList?.querySelector(`[data-line-input="${nextIdx}"]`);
+      if (newInp) {
+        newInp.focus();
+        newInp.select();
+      }
+    });
+
+    el.textLinesList?.addEventListener('click', (e) => {
+      const delBtn = e.target.closest('[data-line-del]');
+      if (delBtn) {
+        const idx = Number(delBtn.dataset.lineDel);
+        const lines = ensureTextLines();
+        if (lines.length <= 1 || Number.isNaN(idx)) return;
+        pushHistory();
+        lines.splice(idx, 1);
+        state.activeLineIdx = Math.max(0, Math.min(state.activeLineIdx, lines.length - 1));
+        renderTextLinesList({ forceRebuild: true });
+        regenerateNow();
+        return;
+      }
+      const row = e.target.closest('.sec-line-item');
+      if (row) {
+        const idx = Number(row.dataset.lineIdx);
+        if (!Number.isNaN(idx)) {
+          state.activeLineIdx = idx;
+          syncActiveLineControls();
+          if (!e.target.closest('input')) {
+            row.querySelector('.sec-line-inp')?.focus();
+          }
+        }
+      }
+    });
+
+    el.textLinesList?.addEventListener('focusin', (e) => {
+      const row = e.target.closest('.sec-line-item');
+      if (!row) return;
+      const idx = Number(row.dataset.lineIdx);
+      if (!Number.isNaN(idx) && state.activeLineIdx !== idx) {
+        state.activeLineIdx = idx;
+        syncActiveLineControls();
+      }
+    });
+
+    el.textLinesList?.addEventListener('input', (e) => {
+      const inp = e.target.closest('[data-line-input]');
+      if (!inp) return;
+      const idx = Number(inp.dataset.lineInput);
+      const lines = ensureTextLines();
+      if (Number.isNaN(idx) || !lines[idx]) return;
+      lines[idx].text = inp.value;
+      state.cfg.mainText = lines[0]?.text || '';
+      state.cfg.subText = lines[1]?.text || '';
       scheduleRegenerate(130);
     });
-    el.inpSubText?.addEventListener('input', () => {
-      state.cfg.subText = el.inpSubText.value;
-      scheduleRegenerate(130);
+
+    bindGroup(el.grpFont, (v) => {
+      const lines = ensureTextLines();
+      const idx = Math.max(0, Math.min(state.activeLineIdx, lines.length - 1));
+      if (lines[idx]) lines[idx].font = v;
+      state.cfg.fontFamily = v;
     });
-    bindGroup(el.grpFont, (v) => { state.cfg.fontFamily = v; });
+    bindRange(el.inpLineSize, (v) => {
+      const lines = ensureTextLines();
+      const idx = Math.max(0, Math.min(state.activeLineIdx, lines.length - 1));
+      if (lines[idx]) lines[idx].size = Math.round(v);
+    });
     bindRange(el.inpTextScale, (v) => { state.cfg.textScale = v; });
     bindRange(el.inpTracking, (v) => { state.cfg.letterSpacing = v; });
     el.btnPickMask?.addEventListener('click', openMaskFiles);
@@ -1145,11 +1333,13 @@ export function createSecurityWorkbench({ getActiveTraceDoc, showToast }) {
 
     // 窗口 resize 自动重算
     window.addEventListener('resize', () => {
+      syncInspectorScrollbarComp();
       if (state.active) requestAnimationFrame(() => applyTransform());
     });
   }
 
   renderPresetCards();
+  renderFontButtons();
   bindEvents();
   applyCanvasBg('white');
   syncControls();
@@ -1158,6 +1348,7 @@ export function createSecurityWorkbench({ getActiveTraceDoc, showToast }) {
     setActive(on) {
       state.active = Boolean(on);
       if (state.active) {
+        requestAnimationFrame(syncInspectorScrollbarComp);
         if (!state.model) regenerateNow();
         if (!state.hasFitted) {
           state.hasFitted = true;

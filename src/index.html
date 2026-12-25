@@ -1464,15 +1464,15 @@
         <button class="seg-tab" data-sec-tab="export" type="button">CDR 导出</button>
       </div>
 
-      <div id="secPaneDesign" class="pane">
-        <!-- 1. 快速防伪预设 -->
+      <div id="secPaneDesign" class="panel-body">
+        <!-- 1. 快速防伪预设（图标式按钮） -->
         <section class="card">
           <div class="card-h">
             <b>经典防伪预设</b>
             <span class="meta">6 种工艺</span>
           </div>
           <div class="card-b">
-            <div id="secPresetGrid" class="sec-preset-grid"></div>
+            <div id="secPresetGrid" class="preset-grid sec-preset-grid"></div>
           </div>
         </section>
 
@@ -1488,33 +1488,36 @@
           </div>
           <div class="card-b">
             <div id="secTextFieldsWrap" class="sec-stack">
-              <div class="sec-input-row">
-                <label for="secInpMainText">主文字</label>
-                <input id="secInpMainText" class="sec-text-inp" type="text" value="花雨石" placeholder="输入防伪品牌名或文字…" maxlength="24" />
+              <div class="sec-lines-head">
+                <span class="sub-lbl">文字行 · 点选行调字体</span>
+                <button id="secBtnAddLine" class="mini-link-btn sec-add-line-btn" type="button" title="新增一行防伪文字（最多 6 行）">+ 添加行</button>
               </div>
-              <div class="sec-input-row">
-                <label for="secInpSubText">副文字</label>
-                <input id="secInpSubText" class="sec-text-inp" type="text" value="HUAYUSHI" placeholder="可选英文 / 编号（留空则单行）" maxlength="32" />
+              <div id="secTextLinesList" class="sec-lines-list"></div>
+              <div class="sec-font-head">
+                <span id="secActiveLineLabel" class="sub-lbl">第 1 行字体</span>
+                <span id="secActiveFontName" class="sec-font-badge">黑体</span>
               </div>
-              <div id="secGrpFont" class="kgroup c4">
-                <button class="key sm kbtn on" data-val="serif" type="button">宋体</button>
-                <button class="key sm kbtn" data-val="sans" type="button">黑体</button>
-                <button class="key sm kbtn" data-val="kaiti" type="button">楷书</button>
-                <button class="key sm kbtn" data-val="mono" type="button">等宽</button>
+              <div id="secGrpFont" class="kgroup c5 sec-font-grid"></div>
+              <div class="slider-block">
+                <div class="slider-top">
+                  <b>当前行字号权重</b>
+                  <span id="secValLineSize" class="val-plain">100%</span>
+                </div>
+                <input id="secInpLineSize" class="ts-range" type="range" min="40" max="140" step="2" value="100" />
               </div>
               <div class="slider-block">
                 <div class="slider-top">
-                  <b>字号占比</b>
-                  <span id="secValTextScale" class="val-plain">96%</span>
+                  <b>整体字号占比</b>
+                  <span id="secValTextScale" class="val-plain">88%</span>
                 </div>
-                <input id="secInpTextScale" class="ts-range" type="range" min="45" max="135" step="2" value="96" />
+                <input id="secInpTextScale" class="ts-range" type="range" min="45" max="135" step="2" value="88" />
               </div>
               <div class="slider-block">
                 <div class="slider-top">
                   <b>字距微调</b>
-                  <span id="secValTracking" class="val-plain">4%</span>
+                  <span id="secValTracking" class="val-plain">8%</span>
                 </div>
-                <input id="secInpTracking" class="ts-range" type="range" min="-4" max="26" step="1" value="4" />
+                <input id="secInpTracking" class="ts-range" type="range" min="-4" max="26" step="1" value="8" />
               </div>
             </div>
 
@@ -1766,15 +1769,44 @@
               <label>宽<input id="secInpW" type="number" min="15" max="420" step="1" value="85" />mm</label>
               <label>高<input id="secInpH" type="number" min="15" max="420" step="1" value="54" />mm</label>
             </div>
-            <div id="secGrpClipShape" class="kgroup c4">
-              <button class="key sm kbtn on" data-val="rounded" type="button">圆角框</button>
-              <button class="key sm kbtn" data-val="rect" type="button">直角框</button>
-              <button class="key sm kbtn" data-val="ellipse" type="button">椭圆</button>
-              <button class="key sm kbtn" data-val="circle" type="button">正圆</button>
+            <div class="sub-lbl" style="margin-top:4px">外框形状</div>
+            <div id="secGrpClipShape" class="kgroup c4 sec-shape-grid">
+              <button class="key sm kbtn sec-shape-btn on" data-val="rounded" type="button" title="圆角矩形外框">
+                <svg viewBox="0 0 18 14" aria-hidden="true"><rect x="1.5" y="1.5" width="15" height="11" rx="3.2"/></svg>
+                <span>圆角框</span>
+              </button>
+              <button class="key sm kbtn sec-shape-btn" data-val="rect" type="button" title="直角矩形外框">
+                <svg viewBox="0 0 18 14" aria-hidden="true"><rect x="1.5" y="1.5" width="15" height="11"/></svg>
+                <span>直角框</span>
+              </button>
+              <button class="key sm kbtn sec-shape-btn" data-val="circle" type="button" title="正圆形外框">
+                <svg viewBox="0 0 18 14" aria-hidden="true"><circle cx="9" cy="7" r="5.5"/></svg>
+                <span>圆形</span>
+              </button>
+              <button class="key sm kbtn sec-shape-btn" data-val="ellipse" type="button" title="椭圆形外框">
+                <svg viewBox="0 0 18 14" aria-hidden="true"><ellipse cx="9" cy="7" rx="7.5" ry="5.2"/></svg>
+                <span>椭圆形</span>
+              </button>
+              <button class="key sm kbtn sec-shape-btn" data-val="semicircle" type="button" title="180° 平底半圆形外框">
+                <svg viewBox="0 0 18 14" aria-hidden="true"><path d="M2 11.5 A7 7 0 0 1 16 11.5 Z"/></svg>
+                <span>半圆形</span>
+              </button>
+              <button class="key sm kbtn sec-shape-btn" data-val="capsule" type="button" title="胶囊 / 跑道形外框">
+                <svg viewBox="0 0 18 14" aria-hidden="true"><rect x="1.5" y="2.2" width="15" height="9.6" rx="4.8"/></svg>
+                <span>胶囊形</span>
+              </button>
+              <button class="key sm kbtn sec-shape-btn" data-val="chamfer" type="button" title="八角切角牌外框">
+                <svg viewBox="0 0 18 14" aria-hidden="true"><polygon points="4.5,1.5 13.5,1.5 16.5,4.5 16.5,9.5 13.5,12.5 4.5,12.5 1.5,9.5 1.5,4.5"/></svg>
+                <span>切角框</span>
+              </button>
+              <button class="key sm kbtn sec-shape-btn" data-val="shield" type="button" title="防伪盾牌徽章外框">
+                <svg viewBox="0 0 18 14" aria-hidden="true"><path d="M3.5 2.2 Q3.5 1.4 4.5 1.4 H13.5 Q14.5 1.4 14.5 2.2 V6.2 C14.5 9.8 11.5 11.8 9 12.8 C6.5 11.8 3.5 9.8 3.5 6.2 Z"/></svg>
+                <span>盾牌标</span>
+              </button>
             </div>
             <div id="secRowRadius" class="slider-block">
-              <div class="slider-top"><b>外框圆角半径</b><span id="secValRadius" class="val-plain">6.5 mm</span></div>
-              <input id="secInpRadius" class="ts-range" type="range" min="0" max="24" step="0.5" value="6.5" />
+              <div class="slider-top"><b id="secRadiusLabel">外框圆角半径</b><span id="secValRadius" class="val-plain">7 mm</span></div>
+              <input id="secInpRadius" class="ts-range" type="range" min="0" max="24" step="0.5" value="7" />
             </div>
             <div class="inline-row compact-row">
               <span>显示外框裁切细线</span>
@@ -1785,7 +1817,7 @@
       </div>
 
       <!-- 导出子面板 -->
-      <div id="secPaneExport" class="pane hidden">
+      <div id="secPaneExport" class="panel-body hidden">
         <section class="card">
           <div class="card-h">
             <b>CDR / 印前输出格式</b>

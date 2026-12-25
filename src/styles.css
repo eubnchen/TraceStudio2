@@ -3099,7 +3099,6 @@ body.is-mac .traffic-spacer {
     linear-gradient(45deg, transparent 75%, #393834 75%),
     linear-gradient(-45deg, transparent 75%, #393834 75%);
 }
-.panel-body,
 .col-layer-list {
   scrollbar-width: thin;
 }
@@ -5275,37 +5274,211 @@ html[data-lang="en"] .strip-stats .st-item { gap: 4px; }
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
 }
-.sec-preset-card {
-  height: 30px;
-  padding: 0 6px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--seg-bg);
-  color: var(--ink);
-  font-size: 11px;
+.sec-preset-grid .preset {
+  padding: 4px;
+  border-radius: 9px;
+}
+.sec-preset-grid .preset .thumb {
+  height: 44px;
+  border-radius: 5.5px;
+  background: #f5f8fa;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  overflow: hidden;
+}
+[data-theme="dark"] .sec-preset-grid .preset .thumb {
+  background: #1e2128;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+.sec-preset-grid .preset .thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.sec-preset-grid .preset .cap {
+  margin-top: 4px;
+  font-size: 10px;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.sec-preset-grid .preset .chk {
+  top: 6px;
+  right: 6px;
+  width: 14px;
+  height: 14px;
+  font-size: 9px;
+}
+
+/* 居中对称滚动区（按实际滚动条占位动态补偿右边距，macOS 与 Windows 左右边距严格对齐顶部胶囊） */
+.inspector .panel-body {
+  padding: 2px calc(14px - var(--sbw, 0px)) 18px 14px;
+}
+.inspector .panel-body::-webkit-scrollbar {
+  width: 5px;
+}
+.inspector .panel-body::-webkit-scrollbar-thumb {
+  background: rgba(120, 125, 138, 0.28);
+  border-radius: 99px;
+}
+.inspector .panel-body::-webkit-scrollbar-thumb:hover {
+  background: rgba(120, 125, 138, 0.48);
+}
+
+/* 防伪多行文字 + 逐行选字体控件 */
+.sec-lines-head,
+.sec-font-head {
   display: flex;
   align-items: center;
-  justify-content: center;
-  transition: background-color 0.14s, border-color 0.14s, color 0.14s;
+  justify-content: space-between;
+  gap: 8px;
 }
-.sec-preset-card:hover {
+.sec-add-line-btn {
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--green-text);
+  background: var(--green-soft);
+  border: 1px solid rgba(37, 99, 235, 0.22);
+  transition: background-color 0.14s, border-color 0.14s;
+}
+.sec-add-line-btn:hover:not(:disabled) {
+  background: rgba(37, 99, 235, 0.16);
+  border-color: var(--green);
+}
+.sec-lines-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.sec-line-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--seg-bg);
+  cursor: pointer;
+  transition: border-color 0.14s, background-color 0.14s, box-shadow 0.14s;
+}
+.sec-line-item:hover {
+  border-color: var(--line-strong);
+}
+.sec-line-item.active {
   background: var(--panel);
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--green);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.13);
 }
-.sec-preset-card.on {
-  background: rgba(37, 99, 235, 0.11);
-  border-color: var(--accent);
-  color: var(--accent);
-  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.22);
+.sec-line-num {
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.08);
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
-.only-security .pane {
-  padding-right: 16px;
-  scrollbar-gutter: stable;
+[data-theme="dark"] .sec-line-num {
+  background: rgba(255, 255, 255, 0.10);
+}
+.sec-line-item.active .sec-line-num {
+  background: var(--green);
+  color: #ffffff;
+}
+.sec-line-inp {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  outline: none;
+}
+.sec-line-font-tag {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+  background: rgba(15, 23, 42, 0.05);
+  border-radius: 5px;
+  padding: 1.5px 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+[data-theme="dark"] .sec-line-font-tag {
+  background: rgba(255, 255, 255, 0.08);
+}
+.sec-line-item.active .sec-line-font-tag {
+  color: var(--green-text);
+  background: var(--green-soft);
+}
+.sec-line-del {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 0.12s, color 0.12s;
+}
+.sec-line-del:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.12);
+  color: var(--red);
+}
+.sec-font-badge {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--green-text);
+  background: var(--green-soft);
+  border-radius: 99px;
+  padding: 1px 7px;
+}
+.sec-font-grid .kbtn {
+  height: 27px;
+  padding: 0 2px;
+  font-size: 11px;
+}
+.sec-font-grid .kbtn[data-val="xingkai"],
+.sec-font-grid .kbtn[data-val="lishu"] {
+  font-size: 12.5px;
+}
+.sec-shape-grid {
+  gap: 5px;
+}
+.sec-shape-btn {
+  height: 44px;
+  padding: 4px 2px;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  line-height: 1.1;
+}
+.sec-shape-btn svg {
+  width: 18px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.55;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.85;
+}
+.sec-shape-btn.on svg {
+  opacity: 1;
 }
 .sec-check-pill {
   font-size: 10px;
@@ -5501,7 +5674,11 @@ html[data-lang="en"] .strip-stats .st-item { gap: 4px; }
   width: 100%;
   height: 36px;
 }
-html[data-lang="en"] .sec-preset-card { font-size: 10px; padding: 0 4px; }
+html[data-lang="en"] .sec-preset-grid .preset .cap { font-size: 9px; }
+html[data-lang="en"] .sec-font-grid .kbtn { font-size: 9.5px; }
+html[data-lang="en"] .sec-font-grid .kbtn[data-val="xingkai"],
+html[data-lang="en"] .sec-font-grid .kbtn[data-val="lishu"] { font-size: 10.5px; }
+html[data-lang="en"] .sec-shape-btn { font-size: 9px; }
 html[data-lang="en"] .sec-compact-kgroup .kbtn { font-size: 10px; padding: 0 2px; }
 html[data-lang="en"] .sec-input-row label { min-width: 54px; font-size: 11px; }
 html[data-lang="en"] #secModes .vkey { padding: 0 8px; font-size: 11px; }

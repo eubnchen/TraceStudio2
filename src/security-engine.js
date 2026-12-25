@@ -14,15 +14,43 @@ export const SECURITY_MODES = [
   { id: 'pantograph', name: '防复印底纹', en: 'Void Pattern', desc: '同墨量大小网点阵列隐藏警示文字，肉眼均匀、复印扫描后显字' },
 ];
 
+export const SECURITY_FONTS = [
+  { id: 'sans', name: '黑体', en: 'Sans', weight: 700, stack: '"PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif' },
+  { id: 'serif', name: '宋体', en: 'Song', weight: 700, stack: '"Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", Georgia, serif' },
+  { id: 'kaiti', name: '楷书', en: 'Kaiti', weight: 700, stack: '"Kaiti SC", "STKaiti", "KaiTi", "DFKai-SB", Georgia, serif' },
+  { id: 'fangsong', name: '仿宋', en: 'FangSong', weight: 600, stack: '"STFangsong", "FangSong", "Songti SC", "SimSun", serif' },
+  { id: 'yuan', name: '圆体', en: 'Rounded', weight: 700, stack: '"Yuanti SC", "STYuanti", "YouYuan", "Arial Rounded MT Bold", "PingFang SC", sans-serif' },
+  { id: 'xingkai', name: '行楷', en: 'Callig', weight: 600, stack: '"Xingkai SC", "STXingkai", "Kaiti SC", "LiSu", cursive, serif' },
+  { id: 'lishu', name: '隶书', en: 'Clerical', weight: 700, stack: '"Baoli SC", "LiSu", "STLiti", "Songti SC", serif' },
+  { id: 'en-serif', name: '衬线', en: 'Didot', weight: 700, stack: '"Didot", "Bodoni 72", "Georgia", "Times New Roman", "Songti SC", serif' },
+  { id: 'en-slab', name: '粗黑', en: 'Heavy', weight: 900, stack: '"Arial Black", "Impact", "Heiti SC", "Microsoft YaHei", sans-serif' },
+  { id: 'mono', name: '等宽', en: 'Mono', weight: 700, stack: '"SF Mono", Menlo, Consolas, "PingFang SC", monospace' },
+];
+
+export const SECURITY_SHAPES = [
+  { id: 'rounded', name: '圆角框', en: 'Rounded' },
+  { id: 'rect', name: '直角框', en: 'Rect' },
+  { id: 'circle', name: '圆形', en: 'Circle' },
+  { id: 'ellipse', name: '椭圆形', en: 'Ellipse' },
+  { id: 'semicircle', name: '半圆形', en: 'Half Circle' },
+  { id: 'capsule', name: '胶囊形', en: 'Capsule' },
+  { id: 'chamfer', name: '切角框', en: 'Chamfer' },
+  { id: 'shield', name: '盾牌标', en: 'Shield' },
+];
+
 export const SECURITY_PRESETS = [
   {
-    id: 'huayushi-relief',
+    id: 'flow-relief',
     name: '经典流波浮雕',
     mode: 'relief',
+    thumb: './assets/sec-preset-relief.png',
     patch: {
       widthMm: 85, heightMm: 54, clipShape: 'rounded', clipRadiusMm: 7.5, showFrame: false,
-      mainText: '花雨石', subText: 'HUAYUSHI', maskSource: 'text',
-      fontFamily: 'sans', textScale: 88, letterSpacing: 8,
+      textLines: [
+        { text: '描摹工作台', font: 'sans', size: 100 },
+        { text: 'TraceStudio', font: 'en-slab', size: 62 },
+      ],
+      maskSource: 'text', fontFamily: 'sans', textScale: 88, letterSpacing: 8,
       inkColor: '#4c4f56', accentColor: '#1a4b8c', dualColor: false,
       reliefWave: 'flow', reliefDir: 'down', lineSpacingMm: 0.66, strokeWidthMm: 0.17,
       waveAmpMm: 3.9, waveFreq: 2.7, reliefShiftMm: 0.58, edgeBevel: 0, reliefHlr: false,
@@ -32,9 +60,13 @@ export const SECURITY_PRESETS = [
     id: 'seal-rosette',
     name: '双色防伪团花',
     mode: 'guilloche',
+    thumb: './assets/sec-preset-guilloche.png',
     patch: {
       widthMm: 85, heightMm: 54, clipShape: 'rounded', clipRadiusMm: 6.5, showFrame: true,
-      mainText: '正品', subText: 'AUTHENTIC',
+      textLines: [
+        { text: '描摹工作台', font: 'serif', size: 100 },
+        { text: 'AUTHENTIC', font: 'en-serif', size: 62 },
+      ],
       inkColor: '#173b7a', accentColor: '#b3342c', dualColor: true,
       guillocheStyle: 'certificate', rosettePetals: 16, rosetteStrands: 14,
       borderWidthMm: 5.0, waveFreq: 24, strokeWidthMm: 0.11,
@@ -44,10 +76,14 @@ export const SECURITY_PRESETS = [
     id: 'banknote-intaglio',
     name: '钞票版画雕刻',
     mode: 'intaglio',
+    thumb: './assets/sec-preset-intaglio.png',
     patch: {
       widthMm: 85, heightMm: 54, clipShape: 'rounded', clipRadiusMm: 6, showFrame: true,
-      mainText: '花雨石', subText: 'HUAYUSHI', maskSource: 'text',
-      fontFamily: 'sans', textScale: 84, letterSpacing: 5,
+      textLines: [
+        { text: '描摹工作台', font: 'sans', size: 100 },
+        { text: 'TraceStudio', font: 'en-slab', size: 62 },
+      ],
+      maskSource: 'text', fontFamily: 'sans', textScale: 84, letterSpacing: 5,
       inkColor: '#23272e', accentColor: '#8c6223', dualColor: false,
       intaglioStyle: 'wave', lineSpacingMm: 0.58, intaglioMinMm: 0.07, intaglioMaxMm: 0.50,
       intaglioGamma: 1.05, waveAmpMm: 1.8, waveFreq: 2.2,
@@ -57,10 +93,14 @@ export const SECURITY_PRESETS = [
     id: 'ortho-latent',
     name: '正交折光潜影',
     mode: 'latent',
+    thumb: './assets/sec-preset-latent.png',
     patch: {
       widthMm: 85, heightMm: 54, clipShape: 'rounded', clipRadiusMm: 6, showFrame: true,
-      mainText: '正品', subText: 'GENUINE', maskSource: 'text',
-      fontFamily: 'sans', textScale: 84, letterSpacing: 6,
+      textLines: [
+        { text: '正品', font: 'en-slab', size: 100 },
+        { text: 'GENUINE', font: 'sans', size: 64 },
+      ],
+      maskSource: 'text', fontFamily: 'en-slab', textScale: 84, letterSpacing: 6,
       inkColor: '#2c384e', accentColor: '#2563eb',
       latentStyle: 'diag45', lineSpacingMm: 0.54, strokeWidthMm: 0.15,
     },
@@ -69,9 +109,10 @@ export const SECURITY_PRESETS = [
     id: 'wave-microtext',
     name: '波浪微缩防伪',
     mode: 'microtext',
+    thumb: './assets/sec-preset-microtext.png',
     patch: {
       widthMm: 85, heightMm: 54, clipShape: 'rounded', clipRadiusMm: 6, showFrame: true,
-      microText: '正品防伪 · AUTHENTIC · ', microLayout: 'waves', microHeightMm: 0.78,
+      microText: '描摹工作台 · TraceStudio · ', microLayout: 'waves', microHeightMm: 0.78,
       microRowGapMm: 1.55, waveAmpMm: 1.8, waveFreq: 2.0, microOutline: true,
       inkColor: '#1d3c6a', accentColor: '#9c6e27',
     },
@@ -80,10 +121,14 @@ export const SECURITY_PRESETS = [
     id: 'void-copy',
     name: '复印显字底纹',
     mode: 'pantograph',
+    thumb: './assets/sec-preset-pantograph.png',
     patch: {
       widthMm: 85, heightMm: 54, clipShape: 'rounded', clipRadiusMm: 5.5, showFrame: true,
-      mainText: 'COPY', subText: '复印无效', maskSource: 'text',
-      fontFamily: 'sans', textScale: 82, letterSpacing: 8,
+      textLines: [
+        { text: 'COPY', font: 'en-slab', size: 100 },
+        { text: '复印无效', font: 'sans', size: 66 },
+      ],
+      maskSource: 'text', fontFamily: 'en-slab', textScale: 82, letterSpacing: 8,
       inkColor: '#333b48', accentColor: '#64748b',
       pantoDensity: 24, pantoFgPitchMm: 0.88, pantoBgPitchMm: 0.44,
       pantoBalance: 6, pantoCamo: true,
@@ -96,16 +141,20 @@ export function defaultSecurityConfig() {
     mode: 'relief',
     widthMm: 85,
     heightMm: 54,
-    clipShape: 'rounded', // 'rounded' | 'rect' | 'ellipse' | 'circle'
+    clipShape: 'rounded', // 'rounded' | 'rect' | 'circle' | 'ellipse' | 'semicircle' | 'capsule' | 'chamfer' | 'shield'
     clipRadiusMm: 7.0,
     showFrame: false,
     bgColor: '#ffffff', // '#ffffff' | 'transparent' | custom hex
 
-    // 内容源（文字 / 图像掩模）
+    // 内容源（多行文字 / 图像掩模）
     maskSource: 'text', // 'text' | 'image' | 'both'
-    mainText: '花雨石',
-    subText: 'HUAYUSHI',
-    fontFamily: 'sans', // 'sans' | 'serif' | 'kaiti' | 'mono'
+    textLines: [
+      { text: '描摹工作台', font: 'sans', size: 100 },
+      { text: 'TraceStudio', font: 'en-slab', size: 62 },
+    ],
+    mainText: '描摹工作台',
+    subText: 'TraceStudio',
+    fontFamily: 'sans',
     textScale: 88, // %
     letterSpacing: 8, // % of em
     maskThreshold: 145,
@@ -170,14 +219,70 @@ const f2 = (n) => (Math.round(n * 100) / 100);
 const f3 = (n) => (Math.round(n * 1000) / 1000);
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
-function resolveFontStack(key) {
-  if (key === 'serif') return '"Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", Georgia, "Times New Roman", serif';
-  if (key === 'kaiti') return '"Kaiti SC", "STKaiti", "KaiTi", "DFKai-SB", Georgia, serif';
-  if (key === 'mono') return '"SF Mono", Menlo, Consolas, "PingFang SC", monospace';
-  return '"PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif';
+export function resolveFontMeta(key) {
+  return SECURITY_FONTS.find((f) => f.id === key) || SECURITY_FONTS[0];
 }
 
-// 解析几何外框有向距离场：<= 0 在内部，> 0 在外部
+function resolveFontStack(key) {
+  return resolveFontMeta(key).stack;
+}
+
+export function normalizeTextLines(cfg) {
+  if (Array.isArray(cfg?.textLines) && cfg.textLines.length > 0) {
+    return cfg.textLines.slice(0, 6).map((item, idx) => ({
+      text: typeof item?.text === 'string' ? item.text : '',
+      font: item?.font || (idx === 1 ? 'en-serif' : cfg.fontFamily || 'sans'),
+      size: clamp(Number(item?.size) || (idx === 0 ? 100 : 66), 40, 140),
+    }));
+  }
+  const out = [];
+  if (cfg?.mainText) out.push({ text: String(cfg.mainText), font: cfg.fontFamily || 'sans', size: 100 });
+  if (cfg?.subText) out.push({ text: String(cfg.subText), font: 'en-serif', size: 64 });
+  if (!out.length) out.push({ text: '描摹工作台', font: 'sans', size: 100 });
+  return out;
+}
+
+// 辅助：精确圆弧转三次贝塞尔（任意角度自动切分 <= 90° 段，零折线锯齿）
+function appendArcBeziers(segs, cx, cy, r, aStart, aEnd, moveFirst = false) {
+  const span = aEnd - aStart;
+  const steps = Math.max(1, Math.ceil(Math.abs(span) / (Math.PI * 0.5)));
+  const dt = span / steps;
+  const alpha = (4 / 3) * Math.tan(dt * 0.25) * r;
+  for (let i = 0; i < steps; i++) {
+    const a0 = aStart + i * dt;
+    const a1 = a0 + dt;
+    const c0 = Math.cos(a0), s0 = Math.sin(a0);
+    const c1 = Math.cos(a1), s1 = Math.sin(a1);
+    const x0 = cx + r * c0, y0 = cy + r * s0;
+    const x1 = cx + r * c1, y1 = cy + r * s1;
+    if (i === 0 && moveFirst) {
+      segs.push({ t: 'M', x: f3(x0), y: f3(y0) });
+    }
+    segs.push({
+      t: 'C',
+      x1: f3(x0 - alpha * s0),
+      y1: f3(y0 + alpha * c0),
+      x2: f3(x1 + alpha * s1),
+      y2: f3(y1 - alpha * c1),
+      x: f3(x1),
+      y: f3(y1),
+    });
+  }
+}
+
+// 辅助：盾牌标几何参数
+function getShieldMetrics(W, H) {
+  const cx = W * 0.5;
+  const hw = Math.min(W * 0.47, H * 0.48);
+  const yTop = 0;
+  const yBot = H;
+  const yMid = H * 0.40;
+  const rTop = Math.min(3.8, hw * 0.16);
+  const taperSpan = Math.max(1, yBot - yMid);
+  return { cx, hw, yTop, yBot, yMid, rTop, taperSpan };
+}
+
+// 解析几何外框有向距离场（统一毫米单位）：<= 0 在内部，> 0 在外部
 export function makeClipSdf(W, H, shape, radiusMm) {
   const cx = W * 0.5;
   const cy = H * 0.5;
@@ -187,15 +292,63 @@ export function makeClipSdf(W, H, shape, radiusMm) {
   if (shape === 'ellipse') {
     const rx = Math.max(1, cx);
     const ry = Math.max(1, cy);
+    const minR = Math.min(rx, ry);
     return (x, y) => {
       const nx = (x - cx) / rx;
       const ny = (y - cy) / ry;
-      return Math.hypot(nx, ny) - 1;
+      return (Math.hypot(nx, ny) - 1) * minR;
     };
   }
   if (shape === 'circle') {
     const R = Math.max(1, Math.min(cx, cy));
     return (x, y) => Math.hypot(x - cx, y - cy) - R;
+  }
+  if (shape === 'semicircle') {
+    const R = Math.max(2, Math.min(cx, H));
+    const yBase = (H + R) * 0.5;
+    return (x, y) => {
+      const dCirc = Math.hypot(x - cx, y - yBase) - R;
+      const dBase = y - yBase;
+      return Math.max(dCirc, dBase);
+    };
+  }
+  if (shape === 'capsule') {
+    const r = Math.max(1, Math.min(cx, cy));
+    const bx = Math.max(0, cx - r);
+    const by = Math.max(0, cy - r);
+    return (x, y) => {
+      const qx = Math.abs(x - cx) - bx;
+      const qy = Math.abs(y - cy) - by;
+      return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+    };
+  }
+  if (shape === 'chamfer') {
+    const c = clamp(radiusMm || 7.0, 1.5, Math.min(W, H) * 0.36);
+    const diagLimit = cx + cy - c;
+    return (x, y) => {
+      const ax = Math.abs(x - cx);
+      const ay = Math.abs(y - cy);
+      return Math.max(ax - cx, ay - cy, (ax + ay - diagLimit) * Math.SQRT1_2);
+    };
+  }
+  if (shape === 'shield') {
+    const { hw, yTop, yBot, yMid, rTop, taperSpan } = getShieldMetrics(W, H);
+    return (x, y) => {
+      const ax = Math.abs(x - cx);
+      if (y <= yMid) {
+        if (y < yTop + rTop && ax > hw - rTop) {
+          return Math.hypot(ax - (hw - rTop), (yTop + rTop) - y) - rTop;
+        }
+        return Math.max(yTop - y, ax - hw);
+      }
+      if (y >= yBot) {
+        return Math.hypot(ax, y - yBot);
+      }
+      const s = (y - yMid) / taperSpan;
+      const wY = hw * (1 - Math.pow(s, 1.85));
+      const dwdy = -hw * 1.85 * Math.pow(s, 0.85) / taperSpan;
+      return (ax - wY) / Math.hypot(1, dwdy);
+    };
   }
   // 'rounded'
   const r = clamp(radiusMm || 0, 0, Math.min(cx, cy) - 0.1);
@@ -208,7 +361,16 @@ export function makeClipSdf(W, H, shape, radiusMm) {
   };
 }
 
-// 用 6 次二分法将任意折线精确裁切到 SDF <= 0 区域（零 <clipPath>，CDR 直接打开即裁切完毕）
+// 生成含内缩裕量的外框 SDF（当显示外框裁切细线时严格内缩至细线内侧，杜绝半圆/圆/盾牌/胶囊边缘毛刺）
+function makeEffectiveClipSdf(cfg, extraInsetMm = 0) {
+  const rawSdf = makeClipSdf(cfg.widthMm, cfg.heightMm, cfg.clipShape, cfg.clipRadiusMm);
+  const frameInset = cfg.showFrame ? 0.22 : 0.02;
+  const strokeHalf = extraInsetMm > 0 ? extraInsetMm : (cfg.strokeWidthMm || 0.17) * 0.55;
+  const totalInset = frameInset + strokeHalf;
+  return (x, y) => rawSdf(x, y) + totalInset;
+}
+
+// 用 8 次二分法将任意折线精确裁切到 SDF <= 0 区域（零 <clipPath>，返回严格位于内部的边界交点）
 function clipPolylineToSdf(pts, sdf) {
   const out = [];
   let cur = null;
@@ -217,14 +379,15 @@ function clipPolylineToSdf(pts, sdf) {
 
   const bisect = (ax, ay, bx, by, aInside) => {
     let loX = ax, loY = ay, hiX = bx, hiY = by;
-    for (let k = 0; k < 6; k++) {
+    for (let k = 0; k < 8; k++) {
       const mx = (loX + hiX) * 0.5;
       const my = (loY + hiY) * 0.5;
       const mIn = sdf(mx, my) <= 0;
       if (mIn === aInside) { loX = mx; loY = my; }
       else { hiX = mx; hiY = my; }
     }
-    return [(loX + hiX) * 0.5, (loY + hiY) * 0.5];
+    // 始终取位于边界内侧的端点，绝不溢出 1 微米
+    return aInside ? [loX, loY] : [hiX, hiY];
   };
 
   let prevX = pts[0][0], prevY = pts[0][1];
@@ -312,14 +475,15 @@ function segsToPathD(segs) {
   return parts.join('');
 }
 
-// 构造精确外框闭合轮廓路径（用于圆角矩形/矩形/椭圆/圆外框线）
+// 构造 8 种精确外框闭合轮廓路径（纯原生三次贝塞尔与直线，零 clipPath）
 function buildClipOutlineSegs(W, H, shape, radiusMm, insetMm = 0) {
   const x0 = insetMm, y0 = insetMm;
   const w = Math.max(1, W - insetMm * 2);
   const h = Math.max(1, H - insetMm * 2);
   const k = 0.55228475; // 标准三次贝塞尔圆弧系数
+  const cx = W * 0.5, cy = H * 0.5;
+
   if (shape === 'ellipse' || shape === 'circle') {
-    const cx = W * 0.5, cy = H * 0.5;
     const rx = shape === 'circle' ? Math.max(1, Math.min(w, h) * 0.5) : w * 0.5;
     const ry = shape === 'circle' ? rx : h * 0.5;
     const kx = rx * k, ky = ry * k;
@@ -332,6 +496,110 @@ function buildClipOutlineSegs(W, H, shape, radiusMm, insetMm = 0) {
       { t: 'Z' },
     ];
   }
+
+  if (shape === 'semicircle') {
+    const R = Math.max(2, Math.min(cx, H));
+    const yBase = (H + R) * 0.5;
+    const ins = clamp(insetMm, 0, R * 0.45);
+    const rIn = Math.max(1, R - ins);
+    const yB = yBase - ins;
+    const dx = Math.sqrt(Math.max(0.01, rIn * rIn - ins * ins));
+    const aLeft = -Math.PI + Math.atan2(ins, dx);
+    const aRight = -Math.atan2(ins, dx);
+    const segs = [];
+    // 从左下角顺时针经半圆拱顶到右下角，再平底闭合
+    appendArcBeziers(segs, cx, yBase, rIn, aLeft, aRight, true);
+    segs.push({ t: 'L', x: f3(cx - dx), y: f3(yB) }, { t: 'Z' });
+    return segs;
+  }
+
+  if (shape === 'capsule') {
+    const r = Math.min(w, h) * 0.5;
+    const segs = [];
+    if (w >= h) {
+      const lx = x0 + r, rx = x0 + w - r;
+      appendArcBeziers(segs, rx, cy, r, -Math.PI * 0.5, Math.PI * 0.5, true);
+      segs.push({ t: 'L', x: f3(lx), y: f3(cy + r) });
+      appendArcBeziers(segs, lx, cy, r, Math.PI * 0.5, Math.PI * 1.5, false);
+      segs.push({ t: 'Z' });
+    } else {
+      const ty = y0 + r, by = y0 + h - r;
+      appendArcBeziers(segs, cx, ty, r, Math.PI, TWO_PI, true);
+      segs.push({ t: 'L', x: f3(cx + r), y: f3(by) });
+      appendArcBeziers(segs, cx, by, r, 0, Math.PI, false);
+      segs.push({ t: 'Z' });
+    }
+    return segs;
+  }
+
+  if (shape === 'chamfer') {
+    const baseC = clamp(radiusMm || 7.0, 1.5, Math.min(W, H) * 0.36);
+    const c = clamp(baseC - insetMm * (2 - Math.SQRT2), 0.2, Math.min(w, h) * 0.44);
+    const x1 = x0 + w, y1 = y0 + h;
+    return [
+      { t: 'M', x: f3(x0 + c), y: f3(y0) },
+      { t: 'L', x: f3(x1 - c), y: f3(y0) },
+      { t: 'L', x: f3(x1), y: f3(y0 + c) },
+      { t: 'L', x: f3(x1), y: f3(y1 - c) },
+      { t: 'L', x: f3(x1 - c), y: f3(y1) },
+      { t: 'L', x: f3(x0 + c), y: f3(y1) },
+      { t: 'L', x: f3(x0), y: f3(y1 - c) },
+      { t: 'L', x: f3(x0), y: f3(y0 + c) },
+      { t: 'Z' },
+    ];
+  }
+
+  if (shape === 'shield') {
+    const { hw, yTop, yBot, yMid, rTop, taperSpan } = getShieldMetrics(W, H);
+    const ins = clamp(insetMm, 0, Math.min(hw * 0.45, H * 0.25));
+    const hwIn = Math.max(2, hw - ins);
+    const yTopIn = yTop + ins;
+    const rIn = clamp(rTop - ins * 0.5, 0.2, hwIn * 0.35);
+    // 计算沿精确曲线法线向内偏移 ins 后的右侧收敛点列（与 makeClipSdf 数学严格一致）
+    const rightCurve = [];
+    const steps = 32;
+    for (let i = 0; i <= steps; i++) {
+      const s = i / steps;
+      const yy = yMid + taperSpan * s;
+      const wx = hw * (1 - Math.pow(s, 1.85));
+      const dwdy = -hw * 1.85 * Math.pow(s, 0.85) / taperSpan;
+      const nLen = Math.hypot(1, dwdy);
+      // 单位内法向 (-1/nLen, dwdy/nLen)
+      const ox = wx - ins / nLen;
+      const oy = yy + (ins * dwdy) / nLen;
+      if (ox >= 0) rightCurve.push([ox, oy]);
+    }
+    // 计算内缩盾牌在对称轴 x = cx 处的精确底尖 yApex
+    let yApex = yBot - ins;
+    if (rightCurve.length >= 2) {
+      const last = rightCurve[rightCurve.length - 1];
+      const prev = rightCurve[rightCurve.length - 2];
+      if (last[0] > 0.001 && prev[0] > last[0]) {
+        const t = last[0] / (prev[0] - last[0]);
+        yApex = Math.min(yBot - ins * 0.5, last[1] + (last[1] - prev[1]) * t);
+      } else {
+        yApex = last[1];
+      }
+    }
+    const segs = [];
+    segs.push({ t: 'M', x: f3(cx - hwIn + rIn), y: f3(yTopIn) });
+    segs.push({ t: 'L', x: f3(cx + hwIn - rIn), y: f3(yTopIn) });
+    appendArcBeziers(segs, cx + hwIn - rIn, yTopIn + rIn, rIn, -Math.PI * 0.5, 0, false);
+    segs.push({ t: 'L', x: f3(cx + hwIn), y: f3(yMid) });
+    for (let i = 1; i < rightCurve.length; i++) {
+      segs.push({ t: 'L', x: f3(cx + rightCurve[i][0]), y: f3(rightCurve[i][1]) });
+    }
+    segs.push({ t: 'L', x: f3(cx), y: f3(yApex) });
+    for (let i = rightCurve.length - 1; i >= 1; i--) {
+      segs.push({ t: 'L', x: f3(cx - rightCurve[i][0]), y: f3(rightCurve[i][1]) });
+    }
+    segs.push({ t: 'L', x: f3(cx - hwIn), y: f3(yMid) });
+    segs.push({ t: 'L', x: f3(cx - hwIn), y: f3(yTopIn + rIn) });
+    appendArcBeziers(segs, cx - hwIn + rIn, yTopIn + rIn, rIn, Math.PI, Math.PI * 1.5, false);
+    segs.push({ t: 'Z' });
+    return segs;
+  }
+
   const r = shape === 'rect' ? 0 : clamp((radiusMm || 0) - insetMm, 0, Math.min(w, h) * 0.5);
   if (r <= 0.05) {
     return [
@@ -356,6 +624,118 @@ function buildClipOutlineSegs(W, H, shape, radiusMm, insetMm = 0) {
     { t: 'C', x1: f3(x0), y1: f3(y0 + r - kr), x2: f3(x0 + r - kr), y2: f3(y0), x: f3(x0 + r), y: f3(y0) },
     { t: 'Z' },
   ];
+}
+
+// 通用外框等弧长采样器：支持全部 8 种几何形状无缝生成团花花边与微缩边框
+function sampleShapePerimeter(W, H, shape, radiusMm, insetMm, totalSamples) {
+  const segs = buildClipOutlineSegs(W, H, shape, radiusMm, insetMm);
+  const poly = [];
+  let cx = 0, cy = 0, sx = 0, sy = 0;
+  for (const s of segs) {
+    if (s.t === 'M') {
+      cx = s.x; cy = s.y; sx = s.x; sy = s.y;
+      poly.push([cx, cy]);
+    } else if (s.t === 'L') {
+      const dist = Math.hypot(s.x - cx, s.y - cy);
+      const sub = Math.max(1, Math.ceil(dist / 0.8));
+      for (let i = 1; i <= sub; i++) {
+        const t = i / sub;
+        poly.push([cx + (s.x - cx) * t, cy + (s.y - cy) * t]);
+      }
+      cx = s.x; cy = s.y;
+    } else if (s.t === 'C') {
+      const steps = 16;
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        const mt = 1 - t;
+        const x = mt * mt * mt * cx + 3 * mt * mt * t * s.x1 + 3 * mt * t * t * s.x2 + t * t * t * s.x;
+        const y = mt * mt * mt * cy + 3 * mt * mt * t * s.y1 + 3 * mt * t * t * s.y2 + t * t * t * s.y;
+        poly.push([x, y]);
+      }
+      cx = s.x; cy = s.y;
+    } else if (s.t === 'Z') {
+      const dist = Math.hypot(sx - cx, sy - cy);
+      if (dist > 1e-3) {
+        const sub = Math.max(1, Math.ceil(dist / 0.8));
+        for (let i = 1; i <= sub; i++) {
+          const t = i / sub;
+          poly.push([cx + (sx - cx) * t, cy + (sy - cy) * t]);
+        }
+      }
+    }
+  }
+  if (poly.length < 3) return { samples: [], totalLen: 0 };
+
+  // 累积弧长
+  const n = poly.length;
+  const acc = new Float64Array(n);
+  for (let i = 1; i < n; i++) {
+    acc[i] = acc[i - 1] + Math.hypot(poly[i][0] - poly[i - 1][0], poly[i][1] - poly[i - 1][1]);
+  }
+  const totalLen = acc[n - 1];
+  if (totalLen < 1e-3) return { samples: [], totalLen: 0 };
+
+  // 计算有向面积判断顺逆时针（Y 向下屏幕坐标系：area > 0 为顺时针，内法向为 (-ty, tx)）
+  let area2 = 0;
+  for (let i = 0; i < n - 1; i++) {
+    area2 += poly[i][0] * poly[i + 1][1] - poly[i + 1][0] * poly[i][1];
+  }
+  const inwardSign = area2 >= 0 ? 1 : -1;
+
+  // 等弧长重采样
+  const pts = new Array(totalSamples);
+  let cursor = 0;
+  for (let i = 0; i < totalSamples; i++) {
+    const targetS = (i / totalSamples) * totalLen;
+    while (cursor < n - 2 && acc[cursor + 1] < targetS) cursor++;
+    const segLen = Math.max(1e-6, acc[cursor + 1] - acc[cursor]);
+    const t = clamp((targetS - acc[cursor]) / segLen, 0, 1);
+    pts[i] = [
+      poly[cursor][0] + (poly[cursor + 1][0] - poly[cursor][0]) * t,
+      poly[cursor][1] + (poly[cursor + 1][1] - poly[cursor][1]) * t,
+    ];
+  }
+
+  // 计算平滑单位内法向 + 拐角曲率衰减系数 damp（尖角处平滑收窄花边振幅，彻底避免 90° 拐角鼓包与折叠）
+  const samples = new Array(totalSamples);
+  const win = Math.max(2, Math.min(5, Math.floor(totalSamples / 140)));
+  const rawTurn = new Float32Array(totalSamples);
+  for (let i = 0; i < totalSamples; i++) {
+    const pPrev = pts[(i - win + totalSamples) % totalSamples];
+    const pCur = pts[i];
+    const pNext = pts[(i + win) % totalSamples];
+    const v1x = pCur[0] - pPrev[0], v1y = pCur[1] - pPrev[1];
+    const v2x = pNext[0] - pCur[0], v2y = pNext[1] - pCur[1];
+    const l1 = Math.hypot(v1x, v1y) || 1;
+    const l2 = Math.hypot(v2x, v2y) || 1;
+    const dot = clamp((v1x * v2x + v1y * v2y) / (l1 * l2), -1, 1);
+    rawTurn[i] = Math.acos(dot); // 0 = 直线/平缓弧，~1.57 = 90° 尖角
+  }
+  const smoothR = Math.max(4, Math.floor(totalSamples / 90));
+  for (let i = 0; i < totalSamples; i++) {
+    const prev = pts[(i - win + totalSamples) % totalSamples];
+    const next = pts[(i + win) % totalSamples];
+    const tx = next[0] - prev[0];
+    const ty = next[1] - prev[1];
+    const len = Math.hypot(tx, ty) || 1;
+    let maxT = 0;
+    for (let k = -smoothR; k <= smoothR; k++) {
+      const tVal = rawTurn[(i + k + totalSamples) % totalSamples];
+      const wgt = 1 - Math.abs(k) / (smoothR + 1);
+      const v = tVal * wgt;
+      if (v > maxT) maxT = v;
+    }
+    // 尖角（转角 > 0.22 rad）自动平滑收束振幅至 0.22，平缓曲线保持 1.0
+    const cornerDamp = clamp(1 - Math.max(0, maxT - 0.22) * 1.15, 0.22, 1.0);
+    samples[i] = {
+      x: pts[i][0],
+      y: pts[i][1],
+      nx: inwardSign * (-ty / len),
+      ny: inwardSign * (tx / len),
+      damp: cornerDamp,
+    };
+  }
+  return { samples, totalLen };
 }
 
 // 四段三次贝塞尔圆点（供防复印底纹矢量导出）
@@ -451,59 +831,122 @@ export function buildMaskField(cfg, maskImgEl = null, { preserveGrayscale = fals
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, cw, ch);
 
-  const scaleFactor = clamp((cfg.textScale ?? 96) / 100, 0.35, 1.45);
-  const trackingRatio = (cfg.letterSpacing ?? 4) / 100;
-  const fontStack = resolveFontStack(cfg.fontFamily);
+  const scaleFactor = clamp((cfg.textScale ?? 88) / 100, 0.35, 1.45);
+  const trackingRatio = (cfg.letterSpacing ?? 8) / 100;
   const hasImg = Boolean(maskImgEl && maskImgEl.naturalWidth > 0);
   const useImg = hasImg && (cfg.maskSource === 'image' || cfg.maskSource === 'both');
   const useText = cfg.maskSource === 'text' || cfg.maskSource === 'both' || !hasImg;
 
-  const mainStr = (cfg.mainText || '').trim();
-  const subStr = (cfg.subText || '').trim();
+  const activeLines = normalizeTextLines(cfg)
+    .map((l) => ({ ...l, text: (l.text || '').trim() }))
+    .filter((l) => l.text.length > 0);
+  const hasText = useText && activeLines.length > 0;
+
+  // 按外框几何计算安全排版区与各高度安全宽度，保证圆形/半圆/盾牌/胶囊内文字绝不切边
+  const shape = cfg.clipShape || 'rounded';
+  let safeTop = ch * 0.11;
+  let safeBot = ch * 0.89;
+  let safeWidthAt = () => cw * 0.90;
+
+  if (shape === 'circle') {
+    const R = Math.min(cw, ch) * 0.5;
+    safeTop = ch * 0.5 - R * 0.72;
+    safeBot = ch * 0.5 + R * 0.72;
+    safeWidthAt = (y) => {
+      const dy = y - ch * 0.5;
+      return 2 * Math.sqrt(Math.max(100, R * R - dy * dy)) * 0.84;
+    };
+  } else if (shape === 'ellipse') {
+    const rx = cw * 0.5, ry = ch * 0.5;
+    safeTop = ch * 0.17;
+    safeBot = ch * 0.83;
+    safeWidthAt = (y) => {
+      const ny = clamp((y - ch * 0.5) / ry, -0.92, 0.92);
+      return 2 * rx * Math.sqrt(Math.max(0.05, 1 - ny * ny)) * 0.84;
+    };
+  } else if (shape === 'semicircle') {
+    const R = Math.min(cw * 0.5, ch);
+    const yBase = (ch + R) * 0.5;
+    const yTop = yBase - R;
+    safeTop = yTop + R * 0.24;
+    safeBot = yBase - R * 0.09;
+    safeWidthAt = (y) => {
+      const dy = clamp(yBase - y, 0, R * 0.94);
+      return 2 * Math.sqrt(Math.max(100, R * R - dy * dy)) * 0.82;
+    };
+  } else if (shape === 'capsule') {
+    const r = Math.min(cw, ch) * 0.5;
+    if (cw >= ch) {
+      safeTop = ch * 0.14;
+      safeBot = ch * 0.86;
+      safeWidthAt = (y) => {
+        const dy = Math.abs(y - ch * 0.5);
+        const capW = Math.sqrt(Math.max(0, r * r - dy * dy));
+        return ((cw - 2 * r) + 2 * capW) * 0.86;
+      };
+    } else {
+      safeTop = r * 0.55;
+      safeBot = ch - r * 0.55;
+      safeWidthAt = () => cw * 0.82;
+    }
+  } else if (shape === 'shield') {
+    const { hw, yBot, yMid, taperSpan } = getShieldMetrics(cw, ch);
+    safeTop = ch * 0.11;
+    safeBot = ch * 0.77;
+    safeWidthAt = (y) => {
+      if (y <= yMid) return hw * 1.72;
+      const s = clamp((y - yMid) / taperSpan, 0, 0.92);
+      return hw * (1 - Math.pow(s, 1.85)) * 1.72;
+    };
+  } else if (shape === 'chamfer') {
+    safeTop = ch * 0.12;
+    safeBot = ch * 0.88;
+    safeWidthAt = () => cw * 0.86;
+  }
+
+  const safeH = Math.max(40, safeBot - safeTop);
 
   if (useImg) {
-    const padX = cw * 0.10;
-    const padY = ch * (useText && (mainStr || subStr) ? 0.08 : 0.11);
-    const boxW = (cw - padX * 2) * Math.min(1.15, scaleFactor);
-    const boxH = (useText && (mainStr || subStr) ? ch * 0.50 : (ch - padY * 2)) * Math.min(1.15, scaleFactor);
+    const imgTop = safeTop;
+    const imgH = hasText ? safeH * 0.52 : safeH;
+    const boxW = safeWidthAt(imgTop + imgH * 0.5) * Math.min(1.08, scaleFactor);
+    const boxH = imgH * Math.min(1.12, scaleFactor);
     const iw = maskImgEl.naturalWidth;
     const ih = maskImgEl.naturalHeight;
     const sc = Math.min(boxW / iw, boxH / ih);
     const dw = iw * sc;
     const dh = ih * sc;
     const dx = (cw - dw) * 0.5;
-    const dy = useText && (mainStr || subStr)
-      ? ch * 0.09 + (ch * 0.48 - dh) * 0.5
-      : (ch - dh) * 0.5;
+    const dy = imgTop + (imgH - dh) * 0.5;
     ctx.drawImage(maskImgEl, dx, dy, dw, dh);
   }
 
-  if (useText && (mainStr || subStr)) {
+  if (hasText) {
     ctx.fillStyle = '#000000';
-    const maxW = cw * 0.90 * Math.min(1.06, scaleFactor);
-    if (useImg) {
-      const line = [mainStr, subStr].filter(Boolean).join('  ');
-      const sz = fitFontSize(ctx, line, 800, fontStack, maxW, ch * 0.22 * scaleFactor, trackingRatio);
-      ctx.font = `800 ${sz.toFixed(1)}px ${fontStack}`;
-      drawTrackedCanvasText(ctx, line, cw * 0.5, ch * 0.78, sz * trackingRatio);
-    } else if (mainStr && subStr) {
-      // 双行主副标题（中粗清透字重保留内腔留白，两行间预留完整过渡波带，一眼清晰可辨）
-      const mainMaxH = ch * 0.42 * scaleFactor;
-      const subMaxH = ch * 0.25 * scaleFactor;
-      const mainSz = fitFontSize(ctx, mainStr, 700, fontStack, maxW, mainMaxH, trackingRatio);
-      const subFont = '"Georgia", "Times New Roman", "Songti SC", "PingFang SC", serif';
-      const subTrack = Math.max(0.08, trackingRatio + 0.02);
-      const subSz = fitFontSize(ctx, subStr, 700, subFont, maxW * 0.94, subMaxH, subTrack);
-      ctx.font = `700 ${mainSz.toFixed(1)}px ${fontStack}`;
-      drawTrackedCanvasText(ctx, mainStr, cw * 0.5, ch * 0.33, mainSz * trackingRatio);
-      ctx.font = `700 ${subSz.toFixed(1)}px ${subFont}`;
-      drawTrackedCanvasText(ctx, subStr, cw * 0.5, ch * 0.75, subSz * subTrack);
-    } else {
-      const text = mainStr || subStr;
-      const maxH = ch * 0.48 * scaleFactor;
-      const sz = fitFontSize(ctx, text, 900, fontStack, maxW, maxH, trackingRatio);
-      ctx.font = `900 ${sz.toFixed(1)}px ${fontStack}`;
-      drawTrackedCanvasText(ctx, text, cw * 0.5, ch * 0.51, sz * trackingRatio);
+    const textTop = useImg ? (safeTop + safeH * 0.56) : safeTop;
+    const textH = useImg ? (safeH * 0.44) : safeH;
+    const nLines = activeLines.length;
+    const gapRatio = nLines === 1 ? 0 : nLines === 2 ? 0.14 : nLines === 3 ? 0.10 : 0.075;
+    const totalGap = textH * gapRatio * (nLines - 1);
+    const netH = Math.max(24, textH - totalGap);
+    const weightSum = activeLines.reduce((acc, l) => acc + clamp(l.size || 100, 40, 140), 0);
+
+    let yCursor = textTop;
+    for (let i = 0; i < nLines; i++) {
+      const line = activeLines[i];
+      const wNorm = clamp(line.size || 100, 40, 140) / Math.max(1, weightSum);
+      const slotH = netH * wNorm;
+      const yc = yCursor + slotH * 0.5;
+      yCursor += slotH + (nLines > 1 ? totalGap / (nLines - 1) : 0);
+
+      const fontMeta = resolveFontMeta(line.font);
+      const maxLineW = safeWidthAt(yc) * Math.min(1.06, scaleFactor);
+      const maxLineH = slotH * (nLines === 1 ? 0.68 : 1.06) * scaleFactor;
+      const lineTrack = fontMeta.id === 'en-serif' ? Math.max(0.06, trackingRatio + 0.02) : trackingRatio;
+      const weight = nLines === 1 && fontMeta.weight < 800 ? 800 : fontMeta.weight;
+      const sz = fitFontSize(ctx, line.text, weight, fontMeta.stack, maxLineW, maxLineH, lineTrack);
+      ctx.font = `${weight} ${sz.toFixed(1)}px ${fontMeta.stack}`;
+      drawTrackedCanvasText(ctx, line.text, cw * 0.5, yc, sz * lineTrack);
     }
   }
 
@@ -635,7 +1078,7 @@ function clipPolylineByHorizon(pts, horizon, xMin, xMax, isUp) {
 function generateReliefMode(cfg, maskImgEl) {
   const W = cfg.widthMm;
   const H = cfg.heightMm;
-  const sdf = makeClipSdf(W, H, cfg.clipShape, cfg.clipRadiusMm);
+  const sdf = makeEffectiveClipSdf(cfg, (cfg.strokeWidthMm || 0.17) * 0.56);
   const mask = buildMaskField(cfg, maskImgEl, { preserveGrayscale: false });
 
   const spacing = clamp(cfg.lineSpacingMm || 0.66, 0.25, 3.0);
@@ -894,10 +1337,12 @@ function generateGuillocheMode(cfg) {
   const cx = W * 0.5;
   const cy = H * 0.5;
   const minDim = Math.min(W, H);
+  const shape = cfg.clipShape || 'rounded';
+  const sdf = makeClipSdf(W, H, shape, cfg.clipRadiusMm);
   const style = cfg.guillocheStyle || 'certificate';
   const petals = clamp(Math.round(cfg.rosettePetals || 16), 4, 48);
   const strands = clamp(Math.round(cfg.rosetteStrands || 14), 4, 32);
-  const bw = clamp(cfg.borderWidthMm || 5.5, 2.0, minDim * 0.28);
+  const bw = clamp(cfg.borderWidthMm || 5.5, 2.0, minDim * 0.26);
   const twist = clamp(cfg.rosetteTwist ?? 1.0, 0, 2.5);
   const sw = clamp(cfg.strokeWidthMm || 0.11, 0.04, 0.5);
 
@@ -905,43 +1350,62 @@ function generateGuillocheMode(cfg) {
   const accentSegs = [];
 
   if (style === 'border' || style === 'certificate') {
-    const outerInset = 1.6;
+    const outerInset = 1.4;
     const midInset = outerInset + bw * 0.5;
-    // 关键：保证中心轨圆角半径 >= bw * 0.85 + 1.4，彻底消除内角法线自交打结，并严格随用户圆角同步
-    const baseR = cfg.clipShape === 'rect' ? 2.2 : clamp(cfg.clipRadiusMm || 6.5, 2.5, minDim * 0.32);
-    const outerR = Math.max(baseR, bw * 1.15 + 1.2);
-    const centerR = Math.max(bw * 0.65 + 1.0, outerR - bw * 0.5);
-    const innerR = Math.max(0.8, outerR - bw);
+    const shapeR = shape === 'rounded'
+      ? Math.max(clamp(cfg.clipRadiusMm || 6.5, 2.5, minDim * 0.32), bw * 1.15 + 1.2)
+      : (cfg.clipRadiusMm || 6.5);
     const waveN = Math.max(18, Math.round(clamp(cfg.waveFreq || 24, 10, 60)) * 2);
     const totalSamples = Math.max(600, waveN * 14);
-    const { samples } = sampleRoundedRectPerimeter(W, H, midInset, centerR, totalSamples);
-    const amp = bw * 0.42;
+    const { samples } = sampleShapePerimeter(W, H, shape, shapeR, midInset, totalSamples);
+    const amp = bw * 0.41;
 
-    // 外/内精制圆角装饰轨线（与花边中心轨严格同心贴合，零越界零尖角冲突）
-    primarySegs.push(...buildClipOutlineSegs(W, H, 'rounded', outerR, outerInset));
-    primarySegs.push(...buildClipOutlineSegs(W, H, 'rounded', innerR, outerInset + bw));
+    // 外/内精制贴形装饰轨线（同步适配全部 8 种几何外框）
+    primarySegs.push(...buildClipOutlineSegs(W, H, shape, shapeR, outerInset));
+    primarySegs.push(...buildClipOutlineSegs(W, H, shape, shapeR, outerInset + bw));
 
-    const borderStrands = Math.max(6, Math.min(20, strands));
-    for (let j = 0; j < borderStrands; j++) {
-      const phi = (j / borderStrands) * TWO_PI;
-      const pts = new Array(totalSamples + 1);
-      for (let i = 0; i <= totalSamples; i++) {
-        const sp = samples[i % totalSamples];
-        const t = (i / totalSamples) * TWO_PI;
-        const offset = amp * (0.74 * Math.sin(waveN * t + phi) + 0.26 * Math.cos(waveN * 2 * t - phi));
-        pts[i] = [sp.x + sp.nx * offset, sp.y + sp.ny * offset];
+    if (samples.length > 16) {
+      const borderStrands = Math.max(6, Math.min(20, strands));
+      const outerLimit = -(outerInset + sw * 0.55);
+      const innerLimit = -(outerInset + bw - sw * 0.55);
+      for (let j = 0; j < borderStrands; j++) {
+        const phi = (j / borderStrands) * TWO_PI;
+        const pts = new Array(totalSamples + 1);
+        for (let i = 0; i <= totalSamples; i++) {
+          const sp = samples[i % totalSamples];
+          const t = (i / totalSamples) * TWO_PI;
+          let offset = amp * (sp.damp ?? 1) * (0.74 * Math.sin(waveN * t + phi) + 0.26 * Math.cos(waveN * 2 * t - phi));
+          let px = sp.x + sp.nx * offset;
+          let py = sp.y + sp.ny * offset;
+          // 精确 SDF 夹紧保护（3 次迭代收敛）：即使在半圆 90° 底角或盾牌尖角，花边环也绝不越出外/内装饰双轨线
+          for (let k = 0; k < 3; k++) {
+            const dVal = sdf(px, py);
+            if (dVal > outerLimit) {
+              const push = (dVal - outerLimit) * 1.1;
+              px += sp.nx * push;
+              py += sp.ny * push;
+            } else if (dVal < innerLimit) {
+              const pull = (innerLimit - dVal) * 1.1;
+              px -= sp.nx * pull;
+              py -= sp.ny * pull;
+            } else {
+              break;
+            }
+          }
+          pts[i] = [px, py];
+        }
+        const target = (cfg.dualColor && j % 2 === 1) ? accentSegs : primarySegs;
+        target.push(...polylineToSegs(pts, true));
       }
-      const target = (cfg.dualColor && j % 2 === 1) ? accentSegs : primarySegs;
-      target.push(...polylineToSegs(pts, true));
     }
 
-    // 证书四角精致内角小花（严格置于内边框以内，绝不与外花边叠撞越界）
-    if (style === 'certificate') {
+    // 矩形/圆角/切角证书保留四角精致内角小花
+    if (style === 'certificate' && (shape === 'rounded' || shape === 'rect' || shape === 'chamfer')) {
       const innerLeft = outerInset + bw;
       const innerW = W - innerLeft * 2;
       const innerH = H - innerLeft * 2;
       const cr = clamp(Math.min(innerW, innerH) * 0.145, 3.2, 6.2);
-      const cOff = innerLeft + cr + 1.6;
+      const cOff = innerLeft + cr + (shape === 'chamfer' ? 3.2 : 1.6);
       if (W - cOff * 2 > cr * 2.4 && H - cOff * 2 > cr * 2.2) {
         const corners = [
           [cOff, cOff], [W - cOff, cOff], [W - cOff, H - cOff], [cOff, H - cOff],
@@ -955,16 +1419,39 @@ function generateGuillocheMode(cfg) {
   }
 
   if (style === 'rosette' || style === 'certificate') {
-    const maxR = style === 'certificate' ? (minDim * 0.5 - bw - 2.6) : (minDim * 0.46);
-    const safeR = Math.max(6, maxR);
+    let rCx = cx, rCy = cy;
+    let maxR = style === 'certificate' ? (minDim * 0.5 - bw - 2.6) : (minDim * 0.46);
+    if (shape === 'semicircle') {
+      const R = Math.min(cx, H);
+      const yBase = (H + R) * 0.5;
+      if (style === 'certificate') {
+        const innerPad = 1.4 + bw;
+        const yTopInner = yBase - Math.max(4, R - innerPad);
+        const yBotInner = yBase - innerPad;
+        const cavityH = Math.max(6, yBotInner - yTopInner);
+        rCy = (yTopInner + yBotInner) * 0.5;
+        maxR = Math.max(4.5, cavityH * 0.5 - 2.2);
+      } else {
+        rCy = yBase - R * 0.5;
+        maxR = Math.max(5.0, R * 0.46 - 1.2);
+      }
+    } else if (shape === 'shield') {
+      const { hw } = getShieldMetrics(W, H);
+      rCy = H * 0.41;
+      maxR = style === 'certificate' ? Math.max(5, Math.min(hw, H * 0.40) - bw - 2.2) : Math.min(hw * 0.84, H * 0.38);
+    }
+    const safeR = Math.max(5.5, maxR);
     // 外瓣主团花（饱满舒展）
-    primarySegs.push(...buildRosetteSegs(cx, cy, safeR, safeR * 0.44, petals, strands, twist, 0));
+    primarySegs.push(...buildRosetteSegs(rCx, rCy, safeR, safeR * 0.44, petals, strands, twist, 0));
     // 中环副色交织团花
     const innerTarget = cfg.dualColor ? accentSegs : primarySegs;
-    innerTarget.push(...buildRosetteSegs(cx, cy, safeR * 0.78, safeR * 0.28, Math.max(6, Math.round(petals * 0.75)), Math.max(6, Math.round(strands * 0.75)), twist * 1.15, Math.PI / petals));
+    innerTarget.push(...buildRosetteSegs(rCx, rCy, safeR * 0.78, safeR * 0.28, Math.max(6, Math.round(petals * 0.75)), Math.max(6, Math.round(strands * 0.75)), twist * 1.15, Math.PI / petals));
     // 中心精饰徽章环
-    primarySegs.push(...buildRosetteSegs(cx, cy, safeR * 0.32, safeR * 0.16, Math.max(6, Math.round(petals * 0.5)), 6, 0.5));
+    primarySegs.push(...buildRosetteSegs(rCx, rCy, safeR * 0.32, safeR * 0.16, Math.max(6, Math.round(petals * 0.5)), 6, 0.5));
   }
+
+  // 非外框模式下的额外越界保护
+  void sdf;
 
   const layers = [
     {
@@ -1044,7 +1531,7 @@ function buildVariableRibbonSegs(samples, sdf, minW, maxW, gamma, dropThreshold 
 function generateIntaglioMode(cfg, maskImgEl) {
   const W = cfg.widthMm;
   const H = cfg.heightMm;
-  const sdf = makeClipSdf(W, H, cfg.clipShape, cfg.clipRadiusMm);
+  const sdf = makeEffectiveClipSdf(cfg, 0.16);
   const mask = buildMaskField(cfg, maskImgEl, { preserveGrayscale: true });
   // 对灰度掩模施加轻量 2 遍雕版刀锋柔化，消除纯文字二值硬切感，形成钞票版画「细入—饱满—细出」过渡
   const smoothR = Math.max(2, Math.round(Math.min(mask.cw, mask.ch) * 0.0085));
@@ -1211,7 +1698,7 @@ function generateParallelMaskedLines(W, H, sdf, angleRad, spacing, phaseOffset, 
 function generateLatentMode(cfg, maskImgEl) {
   const W = cfg.widthMm;
   const H = cfg.heightMm;
-  const sdf = makeClipSdf(W, H, cfg.clipShape, cfg.clipRadiusMm);
+  const sdf = makeEffectiveClipSdf(cfg, (cfg.strokeWidthMm || 0.15) * 0.6);
   const mask = buildMaskField(cfg, maskImgEl, { preserveGrayscale: false });
 
   const spacing = clamp(cfg.lineSpacingMm || 0.56, 0.25, 2.0);
@@ -1385,7 +1872,7 @@ function stampTextAlongPolyline(targetSegs, pts, glyphs, charH, sdf, startOffset
 function generateMicrotextMode(cfg, maskImgEl) {
   const W = cfg.widthMm;
   const H = cfg.heightMm;
-  const sdf = makeClipSdf(W, H, cfg.clipShape, cfg.clipRadiusMm);
+  const sdf = makeEffectiveClipSdf(cfg, 0.12);
   const textRaw = (cfg.microText || '正品防伪 · AUTHENTIC · ').trim() + ' ';
   const charH = clamp(cfg.microHeightMm || 1.05, 0.45, 3.2);
   const rowGap = clamp(cfg.microRowGapMm || 2.35, charH * 1.15, 8.0);
@@ -1412,22 +1899,27 @@ function generateMicrotextMode(cfg, maskImgEl) {
   };
 
   if (layout === 'border') {
+    const shape = cfg.clipShape || 'rounded';
     const inset = 3.2;
-    const cornerR = clamp((cfg.clipRadiusMm || 6) - 1.5, 1.5, Math.min(W, H) * 0.35);
-    const { samples } = sampleRoundedRectPerimeter(W, H, inset, cornerR, 360);
-    const pts = samples.map((s) => [s.x, s.y]);
-    pts.push(pts[0]);
-    emitCurve(pts, 0, null);
-    // 外内微缩保护双细轨
-    railSegs.push(...buildClipOutlineSegs(W, H, 'rounded', cornerR + charH * 0.9, Math.max(0.8, inset - charH * 0.95)));
-    railSegs.push(...buildClipOutlineSegs(W, H, 'rounded', Math.max(0.5, cornerR - charH * 0.9), inset + charH * 0.95));
+    const cornerR = cfg.clipRadiusMm || 6;
+    const { samples } = sampleShapePerimeter(W, H, shape, cornerR, inset, 360);
+    if (samples.length > 8) {
+      const pts = samples.map((s) => [s.x, s.y]);
+      pts.push(pts[0]);
+      emitCurve(pts, 0, null);
+    }
+    // 外内微缩保护双细轨（自动贴合 8 种外框形状）
+    railSegs.push(...buildClipOutlineSegs(W, H, shape, cornerR, Math.max(0.8, inset - charH * 0.95)));
+    railSegs.push(...buildClipOutlineSegs(W, H, shape, cornerR, inset + charH * 0.95));
     // 第二内圈微缩
     const inset2 = inset + charH * 2.1;
     if (Math.min(W, H) - inset2 * 2 > 14) {
-      const { samples: s2 } = sampleRoundedRectPerimeter(W, H, inset2, Math.max(1, cornerR - charH * 2), 300);
-      const pts2 = s2.map((s) => [s.x, s.y]);
-      pts2.push(pts2[0]);
-      emitCurve(pts2, charH * 2, null);
+      const { samples: s2 } = sampleShapePerimeter(W, H, shape, cornerR, inset2, 300);
+      if (s2.length > 8) {
+        const pts2 = s2.map((s) => [s.x, s.y]);
+        pts2.push(pts2[0]);
+        emitCurve(pts2, charH * 2, null);
+      }
     }
   } else if (layout === 'rings') {
     const cx = W * 0.5, cy = H * 0.5;
@@ -1495,7 +1987,7 @@ function generateMicrotextMode(cfg, maskImgEl) {
 function generatePantographMode(cfg, maskImgEl) {
   const W = cfg.widthMm;
   const H = cfg.heightMm;
-  const sdf = makeClipSdf(W, H, cfg.clipShape, cfg.clipRadiusMm);
+  const sdf = makeEffectiveClipSdf(cfg, 0.08);
   const mask = buildMaskField(cfg, maskImgEl, { preserveGrayscale: false });
 
   const density = clamp((cfg.pantoDensity ?? 24) / 100, 0.08, 0.46);
